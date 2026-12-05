@@ -63,7 +63,7 @@ public class GambaEventsTab : IDisposable
     public static readonly string[] KnownDataCentres =
     {
         "Aether", "Crystal", "Dynamis", "Primal",
-        "Chaos", "Light",
+        "Chaos", "Light", "Shadow",
         "Elemental", "Gaia", "Mana", "Meteor",
         "Materia"
     };

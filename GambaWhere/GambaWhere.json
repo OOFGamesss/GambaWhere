@@ -8,7 +8,7 @@
   "InternalName": "GambaWhere",
   "Punchline": "Find and host FFXIV gambling events near you.",
   "Description": "Browse live gambling events across Eorzea, filter by game or data centre, and teleport straight there with Lifestream. Host your own session with game-specific rules, presets, and host profiles with automatic location updates, Discord webhooks, minimap host icons, and Party Finder shortcuts. Find or advertise for venues and hosts on the Recruitment board, and set custom alerts to be notified when a new event matches your preferences.",
-  "Changelog": "- Call me Mariah Carey, because its timeeeeeee! Enjoy a free new xmas card effect and border!",
+  "Changelog": "- Game update implimented a new bug that would show the incorrect data centre in the event listings. This has been fixed. Big shoutout to Asuna for alerting me to the issue and providing the fix!",
   "Tags": [
     "gambling",
     "events",

@@ -32,8 +32,11 @@ public class PlayerInfoService
 
     public string? GetHomeDataCentre()
     {
-        var dc = _objectTable.LocalPlayer?.HomeWorld.Value.DataCenter.Value.Name.ToString();
-        return string.IsNullOrWhiteSpace(dc) ? null : dc;
+        var player = _objectTable.LocalPlayer;
+        if (player == null)
+            return null;
+
+        return ResolveDataCentre(player.HomeWorld.Value);
     }
 
     public string? GetCurrentWorld()
@@ -52,9 +55,15 @@ public class PlayerInfoService
         if (player == null)
             return null;
 
-        var dc = player.CurrentWorld.Value.DataCenter.Value.Name.ToString();
-        if (string.IsNullOrWhiteSpace(dc))
-            dc = player.HomeWorld.Value.DataCenter.Value.Name.ToString();
+        return ResolveDataCentre(player.CurrentWorld.Value) ?? ResolveDataCentre(player.HomeWorld.Value);
+    }
+
+    private string? ResolveDataCentre(World world)
+    {
+        var dc = world.Unknown0 != 0
+                 && _dataManager.GetExcelSheet<WorldDCGroupType>().TryGetRow(world.Unknown0, out var logical)
+            ? logical.Name.ToString()
+            : world.DataCenter.Value.Name.ToString();
 
         return string.IsNullOrWhiteSpace(dc) ? null : dc;
     }
