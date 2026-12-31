@@ -8,14 +8,15 @@ using GambaWhere.API;
 using GambaWhere.Config;
 using GambaWhere.Games;
 using GambaWhere.Models;
+using GambaWhere.Utility;
 
 namespace GambaWhere.Services;
 
-/// <summary>Owns the local player's scheduled sessions: creating them, keeping the saved copy in step with the server, and turning one into a live session or retiring it.</summary>
 public sealed class ScheduledSessionService : IDisposable
 {
-    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(5);
     private const int MissesBeforeForgetting = 3;
+
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(5);
 
     private readonly GambaWhereClient _client;
     private readonly SessionService _sessionService;
@@ -51,6 +52,8 @@ public sealed class ScheduledSessionService : IDisposable
 
     public Func<string, string, Dictionary<string, object>?>? ResolveAutomaticRules { get; set; }
 
+    public bool HasDue => Due().Count > 0;
+
     public IReadOnlyList<ScheduledSessionSnapshot> Snapshot()
     {
         lock (_saveGate)
@@ -74,8 +77,6 @@ public sealed class ScheduledSessionService : IDisposable
                 .ToArray();
         }
     }
-
-    public bool HasDue => Due().Count > 0;
 
     public void Tick()
     {
@@ -118,58 +119,6 @@ public sealed class ScheduledSessionService : IDisposable
                 _isRefreshing = false;
             }
         }, ct);
-    }
-
-    private void Reconcile(string characterName, IReadOnlyList<ScheduledEventResponse> remote)
-    {
-        lock (_saveGate)
-        {
-            var byId = remote.ToDictionary(r => r.Id, StringComparer.Ordinal);
-            var changed = false;
-
-            for (var i = _config.ScheduledSessions.Count - 1; i >= 0; i--)
-            {
-                var local = _config.ScheduledSessions[i];
-
-                if (!string.Equals(local.CharacterName, characterName, StringComparison.Ordinal))
-                    continue;
-
-                if (!byId.TryGetValue(local.Id, out var server))
-                {
-                    _missedRefreshes.TryGetValue(local.Id, out var misses);
-                    misses++;
-
-                    if (misses < MissesBeforeForgetting)
-                    {
-                        _missedRefreshes[local.Id] = misses;
-                        _log.Warning(
-                            "Scheduled session {Id} was absent from refresh {Miss} of {Limit}; keeping the saved copy for now.",
-                            local.Id, misses, MissesBeforeForgetting);
-                        continue;
-                    }
-
-                    _missedRefreshes.Remove(local.Id);
-                    _config.ScheduledSessions.RemoveAt(i);
-                    changed = true;
-                    continue;
-                }
-
-                _missedRefreshes.Remove(local.Id);
-
-                if (local.ScheduledForUtc == server.ScheduledFor)
-                    continue;
-
-                local.ScheduledForUtc = server.ScheduledFor;
-                local.Recurrence = server.Recurrence;
-                local.RecurrenceDay = server.RecurrenceDay;
-                local.RecurrenceWeek = server.RecurrenceWeek;
-                local.DismissedForUtc = null;
-                changed = true;
-            }
-
-            if (changed)
-                _config.Save();
-        }
     }
 
     public async Task<string?> ScheduleAsync(
@@ -286,8 +235,137 @@ public sealed class ScheduledSessionService : IDisposable
             }
         }
 
-        await RetireAsync(snapshot);
+        var startedOccurrence = ScheduleDates.OccurrenceToStart(
+            snapshot.ScheduledForUtc,
+            snapshot.Recurrence,
+            snapshot.RecurrenceDay,
+            snapshot.RecurrenceWeek,
+            DateTime.UtcNow);
+
+        await RetireAsync(snapshot, startedOccurrence);
         return null;
+    }
+
+    public async Task<string?> EditAsync(string scheduleId, PutScheduledEventRequest request)
+    {
+        var snapshot = Find(scheduleId);
+        if (snapshot == null)
+            return "That scheduled session is no longer saved, so it cannot be edited from here.";
+
+        if (!request.HasChanges)
+            return null;
+
+        var (updated, error) = await _client.PutScheduledAsync(snapshot.Id, snapshot.SessionToken, request);
+        if (updated == null)
+            return error ?? "Failed to save the changes. Check the log for details.";
+
+        lock (_saveGate)
+        {
+            var local = _config.ScheduledSessions.FirstOrDefault(s => s.Id == snapshot.Id);
+            if (local == null)
+                return null;
+
+            local.Description = updated.Description;
+            local.Location = updated.Location;
+            local.VenueName = updated.VenueName;
+            local.GameType = updated.Game;
+            local.ScheduledForUtc = updated.ScheduledFor;
+            local.Recurrence = updated.Recurrence;
+            local.RecurrenceDay = updated.RecurrenceDay;
+            local.RecurrenceWeek = updated.RecurrenceWeek;
+            local.DismissedForUtc = null;
+            _config.Save();
+        }
+
+        return null;
+    }
+
+    public async Task<string?> CancelAsync(string scheduleId)
+    {
+        var snapshot = Find(scheduleId);
+        if (snapshot == null)
+            return null;
+
+        await RetireAsync(snapshot, snapshot.ScheduledForUtc);
+        return null;
+    }
+
+    public async Task<string?> DeleteSeriesAsync(string scheduleId)
+    {
+        var snapshot = Find(scheduleId);
+        if (snapshot == null)
+            return null;
+
+        if (!await _client.DeleteScheduledAsync(snapshot.Id, snapshot.SessionToken))
+            return "Failed to delete the scheduled session. Check the log for details.";
+
+        Forget(snapshot.Id);
+        return null;
+    }
+
+    public void Dismiss(string scheduleId)
+    {
+        lock (_saveGate)
+        {
+            var snapshot = _config.ScheduledSessions.FirstOrDefault(s => s.Id == scheduleId);
+            if (snapshot == null)
+                return;
+
+            snapshot.DismissedForUtc = snapshot.ScheduledForUtc;
+            _config.Save();
+        }
+    }
+
+    private void Reconcile(string characterName, IReadOnlyList<ScheduledEventResponse> remote)
+    {
+        lock (_saveGate)
+        {
+            var byId = remote.ToDictionary(r => r.Id, StringComparer.Ordinal);
+            var changed = false;
+
+            for (var i = _config.ScheduledSessions.Count - 1; i >= 0; i--)
+            {
+                var local = _config.ScheduledSessions[i];
+
+                if (!string.Equals(local.CharacterName, characterName, StringComparison.Ordinal))
+                    continue;
+
+                if (!byId.TryGetValue(local.Id, out var server))
+                {
+                    _missedRefreshes.TryGetValue(local.Id, out var misses);
+                    misses++;
+
+                    if (misses < MissesBeforeForgetting)
+                    {
+                        _missedRefreshes[local.Id] = misses;
+                        _log.Warning(
+                            "Scheduled session {Id} was absent from refresh {Miss} of {Limit}; keeping the saved copy for now.",
+                            local.Id, misses, MissesBeforeForgetting);
+                        continue;
+                    }
+
+                    _missedRefreshes.Remove(local.Id);
+                    _config.ScheduledSessions.RemoveAt(i);
+                    changed = true;
+                    continue;
+                }
+
+                _missedRefreshes.Remove(local.Id);
+
+                if (local.ScheduledForUtc == server.ScheduledFor)
+                    continue;
+
+                local.ScheduledForUtc = server.ScheduledFor;
+                local.Recurrence = server.Recurrence;
+                local.RecurrenceDay = server.RecurrenceDay;
+                local.RecurrenceWeek = server.RecurrenceWeek;
+                local.DismissedForUtc = null;
+                changed = true;
+            }
+
+            if (changed)
+                _config.Save();
+        }
     }
 
     private GambaProfile? ResolveProfile(string? profileId)
@@ -344,80 +422,10 @@ public sealed class ScheduledSessionService : IDisposable
         return new Dictionary<string, object>();
     }
 
-    public async Task<string?> EditAsync(string scheduleId, PutScheduledEventRequest request)
-    {
-        var snapshot = Find(scheduleId);
-        if (snapshot == null)
-            return "That scheduled session is no longer saved, so it cannot be edited from here.";
-
-        if (!request.HasChanges)
-            return null;
-
-        var (updated, error) = await _client.PutScheduledAsync(snapshot.Id, snapshot.SessionToken, request);
-        if (updated == null)
-            return error ?? "Failed to save the changes. Check the log for details.";
-
-        lock (_saveGate)
-        {
-            var local = _config.ScheduledSessions.FirstOrDefault(s => s.Id == snapshot.Id);
-            if (local == null)
-                return null;
-
-            local.Description = updated.Description;
-            local.Location = updated.Location;
-            local.VenueName = updated.VenueName;
-            local.GameType = updated.Game;
-            local.ScheduledForUtc = updated.ScheduledFor;
-            local.Recurrence = updated.Recurrence;
-            local.RecurrenceDay = updated.RecurrenceDay;
-            local.RecurrenceWeek = updated.RecurrenceWeek;
-            local.DismissedForUtc = null;
-            _config.Save();
-        }
-
-        return null;
-    }
-
-    public async Task<string?> CancelAsync(string scheduleId)
-    {
-        var snapshot = Find(scheduleId);
-        if (snapshot == null)
-            return null;
-
-        await RetireAsync(snapshot);
-        return null;
-    }
-
-    public async Task<string?> DeleteSeriesAsync(string scheduleId)
-    {
-        var snapshot = Find(scheduleId);
-        if (snapshot == null)
-            return null;
-
-        if (!await _client.DeleteScheduledAsync(snapshot.Id, snapshot.SessionToken))
-            return "Failed to delete the scheduled session. Check the log for details.";
-
-        Forget(snapshot.Id);
-        return null;
-    }
-
-    public void Dismiss(string scheduleId)
-    {
-        lock (_saveGate)
-        {
-            var snapshot = _config.ScheduledSessions.FirstOrDefault(s => s.Id == scheduleId);
-            if (snapshot == null)
-                return;
-
-            snapshot.DismissedForUtc = snapshot.ScheduledForUtc;
-            _config.Save();
-        }
-    }
-
-    private async Task RetireAsync(ScheduledSessionSnapshot snapshot)
+    private async Task RetireAsync(ScheduledSessionSnapshot snapshot, DateTime occurrence)
     {
         var (result, gone) = await _client.AdvanceScheduledAsync(
-            snapshot.Id, snapshot.SessionToken, snapshot.ScheduledForUtc);
+            snapshot.Id, snapshot.SessionToken, occurrence);
 
         if (gone || result is { Removed: true })
         {

@@ -8,20 +8,14 @@ using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 using GambaWhere.Models;
 
-/// <summary>
-/// Teleports to an event's venue via Lifestream's /li command, using the residential address when available
-/// and otherwise the nearest aetheryte to the listing's open-world coordinates.
-/// </summary>
-
 namespace GambaWhere.Services;
 
 public sealed partial class LifestreamService
 {
-    public const uint LinkId = 1;
-
     private const string LifestreamPlugin = "Lifestream";
     private const string ErrorPrefix = "[Gamba Where]";
     private const string LocationSeparator = " • ";
+    private const string MainAetherytesOnly = "tp";
 
     private const string LifestreamMissing =
         "Install NightmareXIV Lifestream, enable it on this character, reload plugins, then try again.";
@@ -136,12 +130,16 @@ public sealed partial class LifestreamService
         var world = !string.IsNullOrWhiteSpace(listing.World) ? listing.World!
             : index > 1 ? segments[index - 2] : string.Empty;
 
+        var clientArea = _playerInfo.GetAreaNameInClientLanguage(area);
+
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(world) && !IsSameWorld(world))
             parts.Add(world);
-        if (!string.IsNullOrWhiteSpace(area) && !area.Equals(aetheryte, StringComparison.OrdinalIgnoreCase))
-            parts.Add(area);
-        parts.Add(aetheryte);
+        if (!string.IsNullOrWhiteSpace(clientArea) && !clientArea.Equals(aetheryte, StringComparison.OrdinalIgnoreCase))
+            parts.Add(clientArea);
+
+        var needsMainAetheryte = _playerInfo.IsAethernetStopInAnotherTown(area, aetheryte);
+        parts.Add(needsMainAetheryte ? $"{MainAetherytesOnly} {aetheryte}" : aetheryte);
 
         destination = string.Join(", ", parts);
         return true;
@@ -152,6 +150,40 @@ public sealed partial class LifestreamService
         var current = _playerInfo.GetCurrentWorld();
         return !string.IsNullOrWhiteSpace(current)
             && current.Equals(world, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsBusy()
+    {
+        try
+        {
+            return _isBusy.InvokeFunc();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Lifestream IsBusy query failed.");
+            return false;
+        }
+    }
+
+    private void ExecuteCommand(string arguments)
+    {
+        try
+        {
+            _executeCommand.InvokeAction(arguments);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Lifestream ExecuteCommand failed for /li {Args}.", arguments);
+        }
+    }
+
+    private void PrintFault(string message)
+    {
+        var text = message.Trim();
+        if (!text.EndsWith('.'))
+            text += '.';
+
+        _chat.PrintError($"{ErrorPrefix} {text}");
     }
 
     private static bool TryResolveAddress(
@@ -223,40 +255,6 @@ public sealed partial class LifestreamService
         mapX = 0f;
         mapY = 0f;
         return false;
-    }
-
-    private bool IsBusy()
-    {
-        try
-        {
-            return _isBusy.InvokeFunc();
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Lifestream IsBusy query failed.");
-            return false;
-        }
-    }
-
-    private void ExecuteCommand(string arguments)
-    {
-        try
-        {
-            _executeCommand.InvokeAction(arguments);
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Lifestream ExecuteCommand failed for /li {Args}.", arguments);
-        }
-    }
-
-    private void PrintFault(string message)
-    {
-        var text = message.Trim();
-        if (!text.EndsWith('.'))
-            text += '.';
-
-        _chat.PrintError($"{ErrorPrefix} {text}");
     }
 
     [GeneratedRegex(@"X:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*,\s*Y:\s*(-?[0-9]+(?:\.[0-9]+)?)",

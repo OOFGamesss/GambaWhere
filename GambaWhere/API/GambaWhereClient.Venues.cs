@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 
 namespace GambaWhere.API;
 
-/// <summary>GambaWhereClient venue endpoint: fetches the list of known venue names.</summary>
 public partial class GambaWhereClient
 {
     public async Task<string[]> GetVenuesAsync()

@@ -16,7 +16,6 @@ using GambaWhere.State;
 
 namespace GambaWhere.Discord;
 
-/// <summary>Manages Discord webhook embeds, dispatching active session or idle updates to all configured webhook URLs.</summary>
 public sealed class WebhookService : IDisposable
 {
     private const int MaxRetries = 4;
@@ -29,13 +28,13 @@ public sealed class WebhookService : IDisposable
     private readonly ImageService _imageService;
     private readonly string _bannerDir;
 
-    private string? _lastSentSnapshotJson;
-
     private readonly JsonSerializerOptions _serializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+
+    private string? _lastSentSnapshotJson;
 
     public WebhookService(
         IPluginLog log,
@@ -54,9 +53,6 @@ public sealed class WebhookService : IDisposable
 
         _bannerDir = Path.Combine(pluginDirectory, "Images", "DiscordBanners");
     }
-
-    public static bool TabShouldWarn(Configuration config) =>
-        config.DiscordWebhooks.Exists(e => !string.IsNullOrWhiteSpace(e.Url) && e.PostFailed);
 
     public async Task SyncActiveSessionEmbedsAsync(CancellationToken cancellationToken = default)
     {
@@ -136,11 +132,8 @@ public sealed class WebhookService : IDisposable
         }
     }
 
-    private enum DispatchKind
-    {
-        RequireActiveSnapshot,
-        AlwaysIdle
-    }
+    public static bool TabShouldWarn(Configuration config) =>
+        config.DiscordWebhooks.Exists(e => !string.IsNullOrWhiteSpace(e.Url) && e.PostFailed);
 
     private List<DiscordSessionSnapshot> CaptureSessionSnapshots() =>
         _sessions.Snapshot()
@@ -189,24 +182,11 @@ public sealed class WebhookService : IDisposable
                     bannerFileName = loaded.Value.fileName;
                     payloadJson = Serialize(WebhookPayload.ForActive(snapshots, theme, bannerFileName, isFirstPost));
                 }
-                else if (!string.IsNullOrWhiteSpace(theme.BannerUrl))
+                else
                 {
                     bannerBytes = Array.Empty<byte>();
                     bannerFileName = string.Empty;
                     payloadJson = Serialize(WebhookPayload.ForActive(snapshots, theme, null, isFirstPost));
-                }
-                else
-                {
-                    loaded = LoadBanner("minigamesbanner.png");
-                    if (!loaded.HasValue)
-                    {
-                        entry.PostFailed = true;
-                        return;
-                    }
-
-                    bannerBytes = loaded.Value.bytes;
-                    bannerFileName = loaded.Value.fileName;
-                    payloadJson = Serialize(WebhookPayload.ForActive(snapshots, theme, bannerFileName, isFirstPost));
                 }
             }
             else
@@ -330,6 +310,12 @@ public sealed class WebhookService : IDisposable
             _log.Warning(ex, "Failed reading custom banner from path.");
             return null;
         }
+    }
+
+    private enum DispatchKind
+    {
+        RequireActiveSnapshot,
+        AlwaysIdle
     }
 
     public void Dispose()

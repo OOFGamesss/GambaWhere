@@ -1,13 +1,16 @@
 using System;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>High Roller Card Effect showing a roulette wheel.</summary>
 public static class HighRollerCardEffect
 {
+    private const float PocketAlpha = 0.055f;
+    private const float FretAlpha = 0.12f;
+    private const float RimAlpha = 0.14f;
+    private const float NumberAlpha = 0.13f;
+
     private static readonly Vector4[] NeonPalette =
     [
         new(0.96f, 0.80f, 0.28f, 1f),
@@ -30,11 +33,6 @@ public static class HighRollerCardEffect
     private static readonly Vector4 Red = new(0.82f, 0.16f, 0.18f, 1f);
     private static readonly Vector4 Black = new(0.05f, 0.05f, 0.07f, 1f);
     private static readonly Vector4 Green = new(0.12f, 0.62f, 0.30f, 1f);
-
-    private const float PocketAlpha = 0.055f;
-    private const float FretAlpha = 0.12f;
-    private const float RimAlpha = 0.14f;
-    private const float NumberAlpha = 0.13f;
 
     public static void DrawHighRollerFill(ImDrawListPtr dl, Vector2 min, Vector2 max, double time, uint seed)
     {

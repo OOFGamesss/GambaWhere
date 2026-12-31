@@ -20,20 +20,11 @@
         "resolved": "3.2.0.18",
         "contentHash": "esPIjfuveuw05c4PI7gqpRcifaUaUZ9sf7JnN90CBM1Ah2emxTBrKQl6A+ghHobwQOOe+yflN03TJnv32NEkVw=="
       },
-      "ECommons.IPC": {
-        "type": "Direct",
-        "requested": "[1.0.0.19, )",
-        "resolved": "1.0.0.19",
-        "contentHash": "jOezZev8b97tcSLvkRg9RmERH1TucuM+huLe1WoldWQRbGSiq2WsZrts+R9DZBcmSxqftCUQGq0VIh/a5s0Xwg==",
-        "dependencies": {
-          "ECommons": "3.2.0.11"
-        }
-      },
       "SixLabors.ImageSharp": {
         "type": "Direct",
-        "requested": "[4.1.3, )",
-        "resolved": "4.1.3",
-        "contentHash": "VzzKPgdC0ZupEg937iKpg2cEGXudnFyQRwiHfIvtCKSlFUaxVbLjW3AztDhyk06z+4NzD7IAlMf7fqU57WXyBQ==",
+        "requested": "[4.1.4, )",
+        "resolved": "4.1.4",
+        "contentHash": "AEqFUiwql3qAwCg9jSRThU7ObOxvLYvAwKtctRuB/bIH/xMf10b2X+sVK5bwSHEafIp1AdDM4l71nzr/EJIcow==",
         "dependencies": {
           "System.IO.Hashing": "8.0.0"
         }
@@ -42,6 +33,12 @@
         "type": "Transitive",
         "resolved": "8.0.0",
         "contentHash": "ne1843evDugl0md7Fjzy6QjJrzsjh46ZKbhf8GwBXb5f/gw97J4bxMs0NQKifDuThh/f0bZ0e62NPl1jzTuRqA=="
+      },
+      "pluginui": {
+        "type": "Project"
+      },
+      "propkit": {
+        "type": "Project"
       }
     }
   }

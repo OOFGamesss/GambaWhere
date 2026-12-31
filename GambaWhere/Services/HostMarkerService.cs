@@ -4,12 +4,11 @@ using System.Numerics;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
-using GambaWhere.Models;
 using GambaWhere.Config;
+using GambaWhere.Models;
 
 namespace GambaWhere.Services;
 
-/// <summary>Tracks which active hosts are nearby in the object table so they can be drawn on the minimap.</summary>
 public sealed class HostMarkerService : IDisposable
 {
     private const int ScanIntervalFrames = 15;

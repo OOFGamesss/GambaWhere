@@ -3,7 +3,6 @@ using System.Numerics;
 
 namespace GambaWhere.Utility;
 
-/// <summary>Maps a pan and zoom selection onto a square sub-region of a source image.</summary>
 public static class ProfileCropGeometry
 {
     public const float MinZoom = 1f;

@@ -1,19 +1,14 @@
-using System;
-using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
-using Dalamud.Interface.Utility;
-using Dalamud.Interface.Utility.Raii;
 using GambaWhere.UI.Components;
-using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-/// <summary>Booster Key settings sub-tab: Discord join link, claim guide, and key entry.</summary>
 public partial class SettingsTab
 {
-    private const float DiscordLogoMaxWidth = 98f;
     private const int BoosterKeyBufferLength = 256;
     private const string OofGamesDiscordUrl = "https://discord.gg/vM6ff4h5Ym";
 
@@ -28,183 +23,64 @@ public partial class SettingsTab
             _boosterDraftLoaded = true;
         }
 
-        DrawDiscordHeader();
-        DrawJoinSection();
+        using (var columns = UiColumns.Begin("discord", [1f, 1f]))
+        {
+            DrawJoinSection();
+            columns.Next();
+            DrawBoosterCommands();
+        }
+
         DrawSetupGuide();
-        DrawBoosterCommands();
         DrawBoosterKeyEntry();
-    }
-
-    private void DrawDiscordHeader()
-    {
-        ImGuiHelpers.ScaledDummy(10f);
-
-        var scale = ImGuiHelpers.GlobalScale;
-        var maxW = DiscordLogoMaxWidth * scale;
-
-        Vector2 drawSize;
-        var tex = _imageService.GetBundled("Icons/discordlogo.png");
-        if (tex != null && tex.Width > 0 && tex.Height > 0)
-        {
-            var ratio = tex.Height / (float)tex.Width;
-            drawSize = new Vector2(maxW, maxW * ratio);
-        }
-        else
-            drawSize = new Vector2(maxW, 48f * scale);
-
-        CentreForWidth(drawSize.X);
-        if (tex != null)
-            ImGui.Image(tex.Handle, drawSize);
-        else
-            ImGui.Dummy(drawSize);
-
-        ImGuiHelpers.ScaledDummy(10f);
-        DrawJoinButtons();
-        ImGuiHelpers.ScaledDummy(10f);
-    }
-
-    private void DrawJoinButtons()
-    {
-        var hasInvite = !string.IsNullOrWhiteSpace(OofGamesDiscordUrl);
-        var scale = ImGuiHelpers.GlobalScale;
-        var btnH = ImGui.GetFrameHeight() + 4f * scale;
-        var joinW = 168f * scale;
-        var copyW = ImGui.GetFrameHeight();
-        var spacing = ImGui.GetStyle().ItemInnerSpacing.X;
-        var rowW = joinW + spacing + copyW;
-
-        CentreForWidth(rowW);
-
-        using (ImRaii.Disabled(!hasInvite))
-        {
-            using (UIHelper.PushGreenButtonColours())
-            {
-                if (UIHelper.IconTextButton(FontAwesomeIcon.Comments, "Join Discord", new Vector2(joinW, btnH), "##BoosterJoinDiscord"))
-                    OpenBrowser.TryOpen(OofGamesDiscordUrl);
-            }
-
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            {
-                ImGui.SetTooltip(hasInvite
-                    ? $"Open the OOF Games Discord in your browser:\n{OofGamesDiscordUrl}"
-                    : "Discord invite link is not set yet.");
-            }
-
-            ImGui.SameLine(0f, spacing);
-
-            if (ImGuiComponents.IconButton("##BoosterCopyDiscordInvite", FontAwesomeIcon.Copy))
-                ImGui.SetClipboardText(OofGamesDiscordUrl.Trim());
-
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            {
-                ImGui.SetTooltip(hasInvite
-                    ? "Copy the Discord invite link to the clipboard."
-                    : "Discord invite link is not set yet.");
-            }
-        }
-    }
-
-    private void DrawBoosterSectionHeader(string label)
-    {
-        using (ImRaii.PushColor(ImGuiCol.Text, _config.SecondaryColour))
-            ImGui.TextUnformatted(label);
-
-        ImGuiHelpers.ScaledDummy(2f);
-        using (ImRaii.PushColor(ImGuiCol.Separator, ThemeColours.SectionSeparator(_config.PrimaryColour)))
-            ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(6f);
     }
 
     private void DrawJoinSection()
     {
-        DrawBoosterSectionHeader("Join Discord");
+        using var card = UiCard.Begin("join", CardStyle.Panel, "Join Discord", stretch: true);
+        if (!card.Success)
+            return;
 
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f)))
-        {
-            ImGui.TextWrapped(
-                "Boost the OOF Games Discord server to unlock booster borders and card effects for your events "
-                    + "(including holographic foil and Hearts). Join the server, boost it, then claim your personal "
-                    + "key in the booster channel.");
-        }
+        UiText.Draw(
+            "Boost the OOF Games Discord server to unlock booster borders and card effects for your events "
+                + "(including holographic foil and Hearts). Join the server, boost it, then claim your personal "
+                + "key in the booster channel.");
 
-        ImGuiHelpers.ScaledDummy(8f);
-    }
-
-    private void DrawSetupGuide()
-    {
-        DrawBoosterSectionHeader("Booster Key Guide");
-
-        GuideBullet("Join the OOF Games Discord and boost the server.");
-
-        GuideBullet("Open the booster channel and run /booster.");
-
-        GuideBullet("The bot replies with your personal booster key (only you can see it).");
-
-        GuideBullet("Paste that key into the box below. It is sent with your events automatically.");
-
-        GuideBullet("In Profiles, choose from the booster borders and card effects once your key is saved.");
-
-        ImGuiHelpers.ScaledDummy(8f);
-    }
-
-    private void DrawBoosterCommands()
-    {
-        DrawBoosterSectionHeader("Discord commands");
-
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f)))
-        {
-            ImGui.TextWrapped(
-                "Slash commands are used inside Discord in the booster channel.");
-        }
-
-        ImGuiHelpers.ScaledDummy(6f);
-
-        CommandBlock(
-            "/booster",
-            "Claims your personal booster key. Only you can see the reply. You must be boosting the server.");
-
-        ImGuiHelpers.ScaledDummy(8f);
+        using var footer = card.BeginFooter();
+        DiscordLink.Draw(
+            _imageService,
+            "Join Discord",
+            OofGamesDiscordUrl,
+            "Open the OOF Games Discord in your browser:",
+            "Copy the Discord invite link to the clipboard.");
     }
 
     private void DrawBoosterKeyEntry()
     {
-        DrawBoosterSectionHeader("Booster Key");
+        using var card = UiCard.Begin("key", CardStyle.Panel, "Booster Key");
+        if (!card.Success)
+            return;
 
-        var scale = ImGuiHelpers.GlobalScale;
-        var spacing = ImGui.GetStyle().ItemInnerSpacing.X;
-        var clearW = 88f * scale;
-        var inputW = Math.Min(360f * scale, Math.Max(80f * scale, ImGui.GetContentRegionAvail().X - clearW - spacing));
-
-        ImGui.SetNextItemWidth(inputW);
-        ImGui.InputTextWithHint("##BoosterKey", "GWB-xxxxxxxxxxxxxxxx", ref _boosterKeyDraft, BoosterKeyBufferLength);
-
-        if (ImGui.IsItemDeactivatedAfterEdit())
-            CommitBoosterKey();
-
-        ImGui.SameLine(0f, spacing);
-        if (UIHelper.IconTextButton(FontAwesomeIcon.Trash, "Clear", new Vector2(clearW, ImGui.GetFrameHeight()), "##ClearBoosterKey"))
+        using (var columns = UiColumns.Begin("entry", [1f, 0f], 0f))
         {
-            _boosterKeyDraft = string.Empty;
-            CommitBoosterKey();
-        }
+            UiTextField.Draw("value", "Your key", ref _boosterKeyDraft, BoosterKeyBufferLength, "GWB-xxxxxxxxxxxxxxxx");
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                CommitBoosterKey();
 
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Clear the saved booster key from this plugin.");
+            columns.NextBelowLabel();
+            if (UiButton.Draw("clear", FontAwesomeIcon.Trash, "Clear", Variant.Danger, tooltip: "Clear the saved booster key from this plugin."))
+            {
+                _boosterKeyDraft = string.Empty;
+                CommitBoosterKey();
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(_config.BoosterKey))
-        {
-            ImGuiHelpers.ScaledDummy(4f);
-            ImGui.TextColored(new Vector4(0.35f, 0.85f, 0.45f, 1f),
-                "Key saved. Please head to the Profiles tab and choose a booster border and card effect.");
-        }
+            UiNotice.Draw("Key saved. Please head to the Profiles tab and choose a booster border and card effect.", Tone.Success);
 
-        ImGuiHelpers.ScaledDummy(8f);
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 0.65f, 0.1f, 1f)))
-        {
-            ImGui.TextWrapped(
-                "Do not share your booster key with anyone. Shared keys are automatically disabled by the bot. "
-                    + "There is zero tolerance for key sharing. It is up to a moderator to re-enable the key.");
-        }
+        UiNotice.Draw(
+            "Do not share your booster key with anyone. Shared keys are automatically disabled by the bot. "
+                + "There is zero tolerance for key sharing. It is up to a moderator to re-enable the key.",
+            Tone.Warning);
     }
 
     private void CommitBoosterKey()
@@ -215,33 +91,28 @@ public partial class SettingsTab
         _config.Save();
     }
 
-    private void CommandBlock(string name, string description)
+    private static void DrawBoosterCommands()
     {
-        using (ImRaii.PushColor(ImGuiCol.Text, _config.SecondaryColour))
-            ImGui.TextUnformatted(name);
+        using var card = UiCard.Begin("commands", CardStyle.Panel, "Discord commands", stretch: true);
+        if (!card.Success)
+            return;
 
-        ImGuiHelpers.ScaledDummy(2f);
-
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f)))
-            ImGui.TextWrapped(description);
-
-        ImGuiHelpers.ScaledDummy(6f);
+        UiText.Draw("Slash commands are used inside Discord in the booster channel.");
+        UiKeyRow.Draw(
+            "/booster",
+            "Claims your personal booster key. Only you can see the reply. You must be boosting the server.");
     }
 
-    private void GuideBullet(string text)
+    private static void DrawSetupGuide()
     {
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f)))
-        {
-            ImGui.Bullet();
-            ImGui.SameLine();
-            ImGui.TextWrapped(text);
-        }
-        ImGuiHelpers.ScaledDummy(2f);
-    }
+        using var card = UiCard.Begin("guide", CardStyle.Panel, "Booster Key Guide");
+        if (!card.Success)
+            return;
 
-    private static void CentreForWidth(float width)
-    {
-        var avail = ImGui.GetContentRegionAvail().X;
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, (avail - width) * 0.5f));
+        UiNumberedStep.Draw(1, "Join the OOF Games Discord and boost the server.");
+        UiNumberedStep.Draw(2, "Open the booster channel and run /booster.");
+        UiNumberedStep.Draw(3, "The bot replies with your personal booster key (only you can see it).");
+        UiNumberedStep.Draw(4, "Paste that key into the box below. It is sent with your events automatically.");
+        UiNumberedStep.Draw(5, "In Profiles, choose from the booster borders and card effects once your key is saved.");
     }
 }

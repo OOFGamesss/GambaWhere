@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Dalamud.Interface.Textures;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
@@ -19,7 +20,6 @@ using SixLabors.ImageSharp.Processing;
 
 namespace GambaWhere.Services;
 
-/// <summary>loads textures through ECommons, caches remote downloads on disk, and stores user-supplied profile pictures and custom banners.</summary>
 public sealed class ImageService : IDisposable
 {
     public const long MaxProfileImageBytes = 5 * 1024 * 1024;
@@ -27,6 +27,7 @@ public sealed class ImageService : IDisposable
     private const int ProfileImageSize = 512;
 
     private const int ProfileJpegQuality = 85;
+    private const long RetryDelayMs = 30_000;
 
     private static readonly string[] ProfileExtensions = [".png", ".jpg", ".jpeg"];
     private static readonly string[] BannerExtensions = [".png", ".jpg", ".jpeg", ".webp"];
@@ -35,6 +36,7 @@ public sealed class ImageService : IDisposable
     private readonly HttpClient _http;
 
     private readonly string _cacheDir;
+    private readonly ITextureProvider _textureProvider;
     private readonly string _profileDir;
     private readonly string _bannerDir;
     private readonly string _bundledDir;
@@ -45,10 +47,9 @@ public sealed class ImageService : IDisposable
     private readonly object _lock = new();
     private readonly CancellationTokenSource _cts = new();
 
-    private const long RetryDelayMs = 30_000;
-
-    public ImageService(IDalamudPluginInterface pluginInterface, IPluginLog log)
+    public ImageService(IDalamudPluginInterface pluginInterface, ITextureProvider textureProvider, IPluginLog log)
     {
+        _textureProvider = textureProvider;
         _log = log;
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
 
@@ -67,107 +68,10 @@ public sealed class ImageService : IDisposable
 
     public IDalamudTextureWrap? GetFromUrlTrimmed(string url) => GetFromUrlCore(url, ".trim.img", trim: true);
 
-    private IDalamudTextureWrap? GetFromUrlCore(string url, string suffix, bool trim)
+    public ISharedImmediateTexture GetBundledTexture(string fileName)
     {
-        if (string.IsNullOrWhiteSpace(url))
-            return null;
-
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
-        var filePath = Path.Combine(_cacheDir, hash + suffix);
-        if (File.Exists(filePath))
-            return Load(filePath);
-
-        lock (_lock)
-        {
-            var recentlyFailed = _failedAtTick.TryGetValue(filePath, out var tick)
-                && Environment.TickCount64 - tick < RetryDelayMs;
-            if (_downloading.Contains(filePath) || recentlyFailed)
-                return null;
-            _downloading.Add(filePath);
-        }
-
-        var ct = _cts.Token;
-        _ = Task.Run(async () =>
-        {
-            var saved = false;
-            try
-            {
-                var bytes = await _http.GetByteArrayAsync(url, ct);
-                if (IsImage(bytes))
-                {
-                    if (trim)
-                        bytes = TrimTransparentBorder(bytes);
-                    await File.WriteAllBytesAsync(filePath, bytes, ct);
-                    saved = true;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                _log.Warning(ex, "GET {Url} failed to download image.", url);
-            }
-            finally
-            {
-                lock (_lock)
-                {
-                    _downloading.Remove(filePath);
-                    if (saved)
-                        _failedAtTick.Remove(filePath);
-                    else
-                        _failedAtTick[filePath] = Environment.TickCount64;
-                }
-            }
-        }, ct);
-
-        return null;
-    }
-
-    private byte[] TrimTransparentBorder(byte[] bytes)
-    {
-        try
-        {
-            using var image = SixLabors.ImageSharp.Image.Load<Rgba32>(bytes);
-
-            var minX = image.Width;
-            var minY = image.Height;
-            var maxX = -1;
-            var maxY = -1;
-
-            image.ProcessPixelRows(accessor =>
-            {
-                for (var y = 0; y < accessor.Height; y++)
-                {
-                    var row = accessor.GetRowSpan(y);
-                    for (var x = 0; x < row.Length; x++)
-                    {
-                        if (row[x].A <= 8)
-                            continue;
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
-                        if (y < minY) minY = y;
-                        if (y > maxY) maxY = y;
-                    }
-                }
-            });
-
-            var untrimmable = maxX < 0
-                || (minX == 0 && minY == 0 && maxX == image.Width - 1 && maxY == image.Height - 1);
-            if (untrimmable)
-                return bytes;
-
-            image.Mutate(ctx => ctx.Crop(new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1)));
-
-            using var ms = new MemoryStream();
-            image.Save(ms, new PngEncoder());
-            return ms.ToArray();
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Failed to trim transparent border, using original image.");
-            return bytes;
-        }
+        var path = Path.Combine(_bundledDir, fileName);
+        return _textureProvider.GetFromFile(path);
     }
 
     public IDalamudTextureWrap? GetBundled(string fileName)
@@ -298,84 +202,6 @@ public sealed class ImageService : IDisposable
         try { File.Delete(full); } catch { }
     }
 
-    private bool WriteCroppedSquare(string sourcePath, float zoom, float centerX, float centerY, string destPath, out string? error)
-    {
-        error = null;
-
-        try
-        {
-            using var image = SixLabors.ImageSharp.Image.Load(sourcePath);
-            var (uv0, uv1) = ProfileCropGeometry.SquareUv(image.Width, image.Height, zoom, centerX, centerY);
-
-            var x = Math.Clamp((int)MathF.Round(uv0.X * image.Width), 0, image.Width - 1);
-            var y = Math.Clamp((int)MathF.Round(uv0.Y * image.Height), 0, image.Height - 1);
-            var side = Math.Max(1, (int)MathF.Round((uv1.X - uv0.X) * image.Width));
-            side = Math.Min(side, Math.Min(image.Width - x, image.Height - y));
-
-            image.Mutate(ctx => ctx
-                .Crop(new Rectangle(x, y, side, side))
-                .Resize(new ResizeOptions
-                {
-                    Size = new Size(ProfileImageSize, ProfileImageSize),
-                    Sampler = KnownResamplers.Lanczos3,
-                    Mode = ResizeMode.Stretch,
-                }));
-            image.Save(destPath, new PngEncoder());
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Failed to bake cropped profile picture from {Source}", sourcePath);
-            error = "Could not process that picture.";
-            return false;
-        }
-    }
-
-    private void ClearStaleProfileFiles(string profileId, string keepOriginalExt)
-    {
-        foreach (var ext in ProfileExtensions)
-        {
-            var legacySquare = Path.Combine(_profileDir, $"{profileId}{ext}");
-            if (ext != ".png" && File.Exists(legacySquare))
-            {
-                try { File.Delete(legacySquare); } catch { }
-            }
-
-            if (ext == keepOriginalExt)
-                continue;
-
-            var staleOriginal = Path.Combine(_profileDir, $"{profileId}.orig{ext}");
-            if (File.Exists(staleOriginal))
-            {
-                try { File.Delete(staleOriginal); } catch { }
-            }
-        }
-    }
-
-    private static bool PathsEqual(string a, string b)
-    {
-        try
-        {
-            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private void ClearTemp()
-    {
-        try
-        {
-            foreach (var file in Directory.GetFiles(_tempDir))
-                File.Delete(file);
-        }
-        catch
-        {
-        }
-    }
-
     public string? GetProfileImagePath(string? fileName) => StoredPath(_profileDir, fileName);
 
     public void DeleteProfileImage(string? fileName) => DeleteStored(_profileDir, fileName, "profile picture");
@@ -440,6 +266,200 @@ public sealed class ImageService : IDisposable
 
     public void DeleteBanner(string? fileName) => DeleteStored(_bannerDir, fileName, "custom banner");
 
+    private IDalamudTextureWrap? GetFromUrlCore(string url, string suffix, bool trim)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return null;
+
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
+        var filePath = Path.Combine(_cacheDir, hash + suffix);
+        if (File.Exists(filePath))
+            return Load(filePath);
+
+        lock (_lock)
+        {
+            var recentlyFailed = _failedAtTick.TryGetValue(filePath, out var tick)
+                && Environment.TickCount64 - tick < RetryDelayMs;
+            if (_downloading.Contains(filePath) || recentlyFailed)
+                return null;
+            _downloading.Add(filePath);
+        }
+
+        var ct = _cts.Token;
+        _ = Task.Run(async () =>
+        {
+            var saved = false;
+            try
+            {
+                var bytes = await _http.GetByteArrayAsync(url, ct);
+                if (IsImage(bytes))
+                {
+                    if (trim)
+                        bytes = TrimTransparentBorder(bytes);
+                    await File.WriteAllBytesAsync(filePath, bytes, ct);
+                    saved = true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "GET {Url} failed to download image.", url);
+            }
+            finally
+            {
+                lock (_lock)
+                {
+                    _downloading.Remove(filePath);
+                    if (saved)
+                        _failedAtTick.Remove(filePath);
+                    else
+                        _failedAtTick[filePath] = Environment.TickCount64;
+                }
+            }
+        }, ct);
+
+        return null;
+    }
+
+    private byte[] TrimTransparentBorder(byte[] bytes)
+    {
+        try
+        {
+            using var image = SixLabors.ImageSharp.Image.Load<Rgba32>(bytes);
+
+            var minX = image.Width;
+            var minY = image.Height;
+            var maxX = -1;
+            var maxY = -1;
+
+            image.ProcessPixelRows(accessor =>
+            {
+                for (var y = 0; y < accessor.Height; y++)
+                {
+                    var row = accessor.GetRowSpan(y);
+                    for (var x = 0; x < row.Length; x++)
+                    {
+                        if (row[x].A <= 8)
+                            continue;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            });
+
+            var untrimmable = maxX < 0
+                || (minX == 0 && minY == 0 && maxX == image.Width - 1 && maxY == image.Height - 1);
+            if (untrimmable)
+                return bytes;
+
+            image.Mutate(ctx => ctx.Crop(new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1)));
+
+            using var ms = new MemoryStream();
+            image.Save(ms, new PngEncoder());
+            return ms.ToArray();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Failed to trim transparent border, using original image.");
+            return bytes;
+        }
+    }
+
+    private bool WriteCroppedSquare(string sourcePath, float zoom, float centerX, float centerY, string destPath, out string? error)
+    {
+        error = null;
+
+        try
+        {
+            using var image = SixLabors.ImageSharp.Image.Load(sourcePath);
+            var (uv0, uv1) = ProfileCropGeometry.SquareUv(image.Width, image.Height, zoom, centerX, centerY);
+
+            var x = Math.Clamp((int)MathF.Round(uv0.X * image.Width), 0, image.Width - 1);
+            var y = Math.Clamp((int)MathF.Round(uv0.Y * image.Height), 0, image.Height - 1);
+            var side = Math.Max(1, (int)MathF.Round((uv1.X - uv0.X) * image.Width));
+            side = Math.Min(side, Math.Min(image.Width - x, image.Height - y));
+
+            image.Mutate(ctx => ctx
+                .Crop(new Rectangle(x, y, side, side))
+                .Resize(new ResizeOptions
+                {
+                    Size = new Size(ProfileImageSize, ProfileImageSize),
+                    Sampler = KnownResamplers.Lanczos3,
+                    Mode = ResizeMode.Stretch,
+                }));
+            image.Save(destPath, new PngEncoder());
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Failed to bake cropped profile picture from {Source}", sourcePath);
+            error = "Could not process that picture.";
+            return false;
+        }
+    }
+
+    private void ClearStaleProfileFiles(string profileId, string keepOriginalExt)
+    {
+        foreach (var ext in ProfileExtensions)
+        {
+            if (ext == keepOriginalExt)
+                continue;
+
+            var staleOriginal = Path.Combine(_profileDir, $"{profileId}.orig{ext}");
+            if (File.Exists(staleOriginal))
+            {
+                try { File.Delete(staleOriginal); } catch { }
+            }
+        }
+    }
+
+    private void ClearTemp()
+    {
+        try
+        {
+            foreach (var file in Directory.GetFiles(_tempDir))
+                File.Delete(file);
+        }
+        catch
+        {
+        }
+    }
+
+    private void DeleteStored(string directory, string? fileName, string label)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return;
+
+        var path = Path.Combine(directory, fileName);
+        if (!File.Exists(path))
+            return;
+
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Failed to delete {Label} {File}", label, fileName);
+        }
+    }
+
+    private static bool PathsEqual(string a, string b)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static IDalamudTextureWrap? Load(string path)
         => ThreadLoadImageHandler.TryGetTextureWrap(path, out var wrap) ? wrap : null;
 
@@ -477,25 +497,6 @@ public sealed class ImageService : IDisposable
 
         var path = Path.Combine(directory, fileName);
         return File.Exists(path) ? path : null;
-    }
-
-    private void DeleteStored(string directory, string? fileName, string label)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-            return;
-
-        var path = Path.Combine(directory, fileName);
-        if (!File.Exists(path))
-            return;
-
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "Failed to delete {Label} {File}", label, fileName);
-        }
     }
 
     private static string EnsureDirectory(string path)

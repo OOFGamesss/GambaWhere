@@ -1,29 +1,31 @@
 using System;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
-using GambaWhere.Config;
 using GambaWhere.Services;
 using GambaWhere.Utility;
+using PluginUI.Components;
 
 namespace GambaWhere.UI.Components;
 
-/// <summary>Modal that lets the host drag and zoom a picked picture to choose where the circular avatar crops it.</summary>
 public sealed class ProfileImageCropper
 {
-    public readonly record struct CropSelection(string SourcePath, float Zoom, float CenterX, float CenterY);
-
-    private const string PopupId = "Adjust Picture##profile_cropper";
+    private const string DialogId = "profileCropper";
+    private const float ViewportSize = 300f;
+    private const float CircleThickness = 2f;
+    private const float OutsideDim = 0.65f;
+    private const float WheelStep = 0.1f;
+    private const float ZoomStep = 0.1f;
+    private const int ZoomDecimals = 2;
+    private const uint Untinted = uint.MaxValue;
 
     private string? _sourcePath;
     private float _zoom = ProfileCropGeometry.MinZoom;
     private float _centerX = 0.5f;
     private float _centerY = 0.5f;
     private bool _openRequested;
-    private bool _visible;
 
     public void Open(string sourcePath, float zoom, float centerX, float centerY)
     {
@@ -34,23 +36,18 @@ public sealed class ProfileImageCropper
         _openRequested = true;
     }
 
-    public bool Draw(ImageService imageService, Configuration config, out CropSelection selection)
+    public bool Draw(ImageService imageService, out CropSelection selection)
     {
         selection = default;
 
         if (_openRequested)
         {
-            ImGui.OpenPopup(PopupId);
+            UiDialog.Open(DialogId);
             _openRequested = false;
-            _visible = true;
         }
 
-        var scale = ImGuiHelpers.GlobalScale;
-        ImGui.SetNextWindowSize(new Vector2(360f * scale, 0f), ImGuiCond.Appearing);
-
-        using var svRounding = ImRaii.PushStyle(ImGuiStyleVar.WindowRounding, 6f * scale);
-        using var modal = ImRaii.PopupModal(PopupId, ref _visible, ImGuiWindowFlags.NoResize | ImGuiWindowFlags.AlwaysAutoResize);
-        if (!modal.Success)
+        using var dialog = UiDialog.Begin(DialogId, "Adjust Picture", "Drag to move, scroll to zoom.");
+        if (!dialog.Success)
             return false;
 
         if (_sourcePath == null)
@@ -59,109 +56,95 @@ public sealed class ProfileImageCropper
             return false;
         }
 
-        ImGui.TextDisabled("Drag to move, scroll to zoom.");
-        ImGuiHelpers.ScaledDummy(6f);
+        DrawViewport(imageService.GetFromPath(_sourcePath));
+        UiNumberField.Draw("zoom", "Zoom", ref _zoom, ProfileCropGeometry.MinZoom, ProfileCropGeometry.MaxZoom, ZoomStep, ZoomDecimals);
+        if (!dialog.Option("apply", "Apply"))
+            return false;
 
-        var viewport = 300f * scale;
-        var tex = imageService.GetFromPath(_sourcePath);
-        DrawViewport(config, tex, viewport);
-
-        ImGuiHelpers.ScaledDummy(8f);
-        ImGui.TextDisabled("Zoom");
-        ImGui.SetNextItemWidth(viewport);
-        ImGui.SliderFloat("##cropzoom", ref _zoom, ProfileCropGeometry.MinZoom, ProfileCropGeometry.MaxZoom, "%.2fx");
-
-        ImGuiHelpers.ScaledDummy(10f);
-        return DrawButtons(out selection);
+        selection = new CropSelection(_sourcePath, _zoom, _centerX, _centerY);
+        return true;
     }
 
-    private void DrawViewport(Configuration config, IDalamudTextureWrap? tex, float side)
+    private void DrawViewport(IDalamudTextureWrap? picture)
     {
-        var scale = ImGuiHelpers.GlobalScale;
-        var avail = ImGui.GetContentRegionAvail().X;
-        if (avail > side)
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (avail - side) * 0.5f);
+        var side = ViewportSize * ImGuiHelpers.GlobalScale;
+        var spare = ImGui.GetContentRegionAvail().X - side;
+        if (spare > 0f)
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (spare * 0.5f));
 
-        var origin = ImGui.GetCursorScreenPos();
-        var size = new Vector2(side, side);
-        ImGui.InvisibleButton("##cropview", size);
-        var hovered = ImGui.IsItemHovered();
-        var active = ImGui.IsItemActive();
+        ImGui.InvisibleButton("##picture", new Vector2(side));
+        var isHovered = ImGui.IsItemHovered();
+        var isDragged = ImGui.IsItemActive();
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
 
-        var dl = ImGui.GetWindowDrawList();
-        var centre = origin + size * 0.5f;
-        var radius = side * 0.5f;
-
-        dl.AddRectFilled(origin, origin + size, ImGui.GetColorU32(new Vector4(0.08f, 0.08f, 0.10f, 1f)), 4f * scale);
-
-        if (tex == null)
+        ImGui.GetWindowDrawList().AddRectFilled(min, max, ImGui.GetColorU32(ImGuiCol.FrameBg));
+        if (picture != null)
         {
-            dl.AddCircle(centre, radius, ImGui.GetColorU32(config.SecondaryColour), 0, 2f * scale);
+            if (isHovered)
+                ZoomWithWheel();
+
+            var pictureSize = MeasurePicture(picture, side);
+            if (isDragged)
+                MoveWithMouse(pictureSize);
+
+            PaintPicture(picture, pictureSize, min, max);
+        }
+
+        PaintCircle(min, max);
+    }
+
+    private void ZoomWithWheel()
+    {
+        var wheel = ImGui.GetIO().MouseWheel;
+        if (wheel == 0f)
             return;
-        }
 
-        if (hovered)
-        {
-            var wheel = ImGui.GetIO().MouseWheel;
-            if (wheel != 0f)
-                _zoom = Math.Clamp(_zoom * (1f + wheel * 0.1f), ProfileCropGeometry.MinZoom, ProfileCropGeometry.MaxZoom);
-        }
+        var zoom = _zoom * (1f + (wheel * WheelStep));
+        _zoom = Math.Clamp(zoom, ProfileCropGeometry.MinZoom, ProfileCropGeometry.MaxZoom);
+    }
 
-        var cropSidePx = Math.Min(tex.Width, tex.Height) / _zoom;
-        var pxPerSource = side / cropSidePx;
-        var imgSize = new Vector2(tex.Width * pxPerSource, tex.Height * pxPerSource);
+    private Vector2 MeasurePicture(IDalamudTextureWrap picture, float side)
+    {
+        var cropSide = Math.Min(picture.Width, picture.Height) / _zoom;
+        var pixelsPerSource = side / cropSide;
+        return new Vector2(picture.Width * pixelsPerSource, picture.Height * pixelsPerSource);
+    }
 
-        if (active)
-        {
-            var delta = ImGui.GetIO().MouseDelta;
-            if (imgSize.X > 0f && imgSize.Y > 0f)
-            {
-                _centerX -= delta.X / imgSize.X;
-                _centerY -= delta.Y / imgSize.Y;
-            }
-        }
+    private void MoveWithMouse(Vector2 pictureSize)
+    {
+        if (pictureSize.X <= 0f || pictureSize.Y <= 0f)
+            return;
 
-        var (uv0, uv1) = ProfileCropGeometry.SquareUv(tex.Width, tex.Height, _zoom, _centerX, _centerY);
+        var delta = ImGui.GetIO().MouseDelta;
+        _centerX -= delta.X / pictureSize.X;
+        _centerY -= delta.Y / pictureSize.Y;
+    }
+
+    private void PaintPicture(IDalamudTextureWrap picture, Vector2 pictureSize, Vector2 min, Vector2 max)
+    {
+        var (uv0, uv1) = ProfileCropGeometry.SquareUv(picture.Width, picture.Height, _zoom, _centerX, _centerY);
         _centerX = (uv0.X + uv1.X) * 0.5f;
         _centerY = (uv0.Y + uv1.Y) * 0.5f;
 
-        var imgTopLeft = centre - new Vector2(_centerX * imgSize.X, _centerY * imgSize.Y);
+        var middle = (min + max) * 0.5f;
+        var pictureMin = middle - new Vector2(_centerX * pictureSize.X, _centerY * pictureSize.Y);
+        var radius = (max.X - min.X) * 0.5f;
+        var drawList = ImGui.GetWindowDrawList();
 
-        dl.PushClipRect(origin, origin + size, true);
-        dl.AddImage(tex.Handle, imgTopLeft, imgTopLeft + imgSize, Vector2.Zero, Vector2.One,
-            ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.35f)));
-        dl.AddImageRounded(tex.Handle, centre - new Vector2(radius, radius), centre + new Vector2(radius, radius),
-            uv0, uv1, ImGui.GetColorU32(Vector4.One), radius);
-        dl.PopClipRect();
-
-        dl.AddCircle(centre, radius, ImGui.GetColorU32(config.SecondaryColour), 0, 2f * scale);
+        using var clip = ImRaii.PushClipRect(min, max, true);
+        drawList.AddImage(picture.Handle, pictureMin, pictureMin + pictureSize);
+        drawList.AddRectFilled(min, max, ImGui.GetColorU32(ImGuiCol.FrameBg, OutsideDim));
+        drawList.AddImageRounded(picture.Handle, min, max, uv0, uv1, Untinted, radius);
     }
 
-    private bool DrawButtons(out CropSelection selection)
+    private static void PaintCircle(Vector2 min, Vector2 max)
     {
-        selection = default;
-
-        using (UIHelper.PushGreenButtonColours())
-        {
-            if (UIHelper.IconTextButton(FontAwesomeIcon.Check, "Apply", "##cropApply"))
-            {
-                selection = new CropSelection(_sourcePath!, _zoom, _centerX, _centerY);
-                ImGui.CloseCurrentPopup();
-                _visible = false;
-                return true;
-            }
-        }
-
-        ImGui.SameLine();
-        using (UIHelper.PushRedButtonColours())
-        {
-            if (UIHelper.IconTextButton(FontAwesomeIcon.Times, "Cancel", "##cropCancel"))
-            {
-                ImGui.CloseCurrentPopup();
-                _visible = false;
-            }
-        }
-
-        return false;
+        var middle = (min + max) * 0.5f;
+        var radius = (max.X - min.X) * 0.5f;
+        var thickness = CircleThickness * ImGuiHelpers.GlobalScale;
+        ImGui.GetWindowDrawList().AddCircle(middle, radius, ImGui.GetColorU32(ImGuiCol.CheckMark), 0, thickness);
     }
+
+    public readonly record struct CropSelection(string SourcePath, float Zoom, float CenterX, float CenterY);
 }

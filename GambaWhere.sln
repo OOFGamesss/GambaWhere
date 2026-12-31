@@ -5,6 +5,10 @@ VisualStudioVersion = 16.0.29709.97
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GambaWhere", "GambaWhere\GambaWhere.csproj", "{13C812E9-0D42-4B95-8646-40EEBF30636F}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PluginUI", "lib\PluginUI\PluginUI\PluginUI.csproj", "{F3C1A04F-38EA-4C38-9721-CDFA89873068}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PropKit", "lib\PropKit\PropKit\PropKit.csproj", "{B27D5E19-6C84-4F0A-9A3E-51C7D2E8F460}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -19,6 +23,14 @@ Global
 		{4FEC9558-EB25-419F-B86E-51B8CFDA32B7}.Debug|x64.Build.0 = Debug|x64
 		{4FEC9558-EB25-419F-B86E-51B8CFDA32B7}.Release|x64.ActiveCfg = Release|x64
 		{4FEC9558-EB25-419F-B86E-51B8CFDA32B7}.Release|x64.Build.0 = Release|x64
+		{F3C1A04F-38EA-4C38-9721-CDFA89873068}.Debug|x64.ActiveCfg = Debug|x64
+		{F3C1A04F-38EA-4C38-9721-CDFA89873068}.Debug|x64.Build.0 = Debug|x64
+		{F3C1A04F-38EA-4C38-9721-CDFA89873068}.Release|x64.ActiveCfg = Release|x64
+		{F3C1A04F-38EA-4C38-9721-CDFA89873068}.Release|x64.Build.0 = Release|x64
+		{B27D5E19-6C84-4F0A-9A3E-51C7D2E8F460}.Debug|x64.ActiveCfg = Debug|x64
+		{B27D5E19-6C84-4F0A-9A3E-51C7D2E8F460}.Debug|x64.Build.0 = Debug|x64
+		{B27D5E19-6C84-4F0A-9A3E-51C7D2E8F460}.Release|x64.ActiveCfg = Release|x64
+		{B27D5E19-6C84-4F0A-9A3E-51C7D2E8F460}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

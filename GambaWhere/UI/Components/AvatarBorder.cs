@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace GambaWhere.UI.Components;
 
-/// <summary>Resolves the bundled image path for a profile avatar border style.</summary>
 internal static class AvatarBorder
 {
     internal static string? ImagePath(string? borderStyle, bool boosterFallback)

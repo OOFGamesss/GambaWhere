@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Event API models: the event read model, its create and page response wrappers, and the create and update request bodies.</summary>
 public class EventResponse
 {
     [JsonPropertyName("id")]

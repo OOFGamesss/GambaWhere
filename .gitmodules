@@ -1,0 +1,10 @@
+[submodule "lib/PluginUI"]
+	path = lib/PluginUI
+	url = https://github.com/OOFGamesss/PluginUI.git
+	branch = main
+	ignore = untracked
+[submodule "lib/PropKit"]
+	path = lib/PropKit
+	url = https://github.com/OOFGamesss/PropKit.git
+	branch = main
+	ignore = untracked

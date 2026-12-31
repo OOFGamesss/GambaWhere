@@ -1,249 +1,223 @@
-using System.Numerics;
+using System.Collections.Generic;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
-using GambaWhere.Config;
 using GambaWhere.UI.Components;
-using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-// UI settings sub-tab: session overlay pill, minimap host icons, and theme colours.
 public partial class SettingsTab
 {
+    private const float LeadMinutesStep = 5f;
+    private const float MaximumLeadMinutes = 120f;
+
+    private readonly HashSet<string> _minimapGames = [];
+
     public void DrawUiSection()
     {
-        ImGui.Spacing();
-        DrawPillOverlaySettings();
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.Spacing();
-        DrawScheduledOverlaySettings();
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.Spacing();
+        using (var columns = UiColumns.Begin("overlays", [1f, 1f]))
+        {
+            DrawPillOverlaySettings();
+            columns.Next();
+            DrawScheduledOverlaySettings();
+        }
+
+        DrawNearbyGamesSettings();
         DrawMinimapHostSettings();
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.Spacing();
         DrawThemeColours();
     }
 
     private void DrawPillOverlaySettings()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Session Overlay Pill");
+        using var card = UiCard.Begin("pill", CardStyle.Panel, "Session Overlay Pill", stretch: true);
+        if (!card.Success)
+            return;
 
         var enabled = _config.PillOverlayEnabled;
-        if (ImGui.Checkbox("Show overlay pill during active sessions", ref enabled))
+        const string tooltip = "Displays a floating pill showing the session timer, game name, and session controls while a session is active. Its pencil button opens the manual rules so you can edit them there.";
+        if (UiCheckbox.Draw("enabled", "Show overlay pill during active sessions", ref enabled, tooltip))
         {
             _config.PillOverlayEnabled = enabled;
             _config.Save();
         }
 
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip(
-                "Displays a floating pill showing the session timer, game name,\n" +
-                "and session controls while a session is active.");
-        }
+        using var footer = card.BeginFooter();
+        using var disabled = ImRaii.Disabled(!_config.PillOverlayEnabled);
+        if (_pillOverlay.IsMoving)
+            DrawPillMoveControls();
+        else if (UiButton.Draw("move", FontAwesomeIcon.ArrowsUpDownLeftRight, "Move Pill", Variant.Secondary, tooltip: "Drag the overlay to reposition it, then return here to lock it in place."))
+            _pillOverlay.EnterMoveMode();
+    }
 
-        using (ImRaii.Disabled(!_config.PillOverlayEnabled))
-        {
-            ImGui.Indent();
+    private void DrawPillMoveControls()
+    {
+        if (UiButton.Draw("lock", FontAwesomeIcon.Lock, "Lock Pill in Place", Variant.Primary, tooltip: "Click to lock the overlay at its current position."))
+            _pillOverlay.ExitMoveMode();
 
-            if (_pillOverlay.IsMoving)
-            {
-                if (UIHelper.IconTextButton(FontAwesomeIcon.Lock, "Lock Pill in Place", "##LockPill"))
-                    _pillOverlay.ExitMoveMode();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Click to lock the overlay at its current position.");
-
-                ImGui.SameLine();
-
-                if (UIHelper.IconTextButton(FontAwesomeIcon.Undo, "Reset Pill Position", "##ResetPillPos"))
-                    _pillOverlay.ResetPosition();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Snaps the overlay to the centre of your screen.");
-            }
-            else
-            {
-                if (UIHelper.IconTextButton(FontAwesomeIcon.ArrowsUpDownLeftRight, "Move Pill", "##MovePill"))
-                    _pillOverlay.EnterMoveMode();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Drag the overlay to reposition it, then return here to lock it in place.");
-            }
-
-            ImGui.Unindent();
-        }
+        const string resetLabel = "Reset Pill Position";
+        UiWrap.BeforeButton(FontAwesomeIcon.Undo, resetLabel);
+        if (UiButton.Draw("reset", FontAwesomeIcon.Undo, resetLabel, Variant.Secondary, tooltip: "Snaps the overlay to the centre of your screen."))
+            _pillOverlay.ResetPosition();
     }
 
     private void DrawScheduledOverlaySettings()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Scheduled Session Reminder");
+        using var card = UiCard.Begin("reminder", CardStyle.Panel, "Scheduled Session Reminder", stretch: true);
+        if (!card.Success)
+            return;
 
         var enabled = _config.ScheduledOverlayEnabled;
-        if (ImGui.Checkbox("Remind me when one of my scheduled sessions is due", ref enabled))
+        const string tooltip = "Shows a panel near the top right with the session details and buttons to start it now or cancel it.";
+        if (UiCheckbox.Draw("enabled", "Remind me when one of my scheduled sessions is due", ref enabled, tooltip))
         {
             _config.ScheduledOverlayEnabled = enabled;
             _config.Save();
         }
 
-        if (ImGui.IsItemHovered())
+        using var disabled = ImRaii.Disabled(!_config.ScheduledOverlayEnabled);
+        DrawLeadMinutes();
+
+        using var footer = card.BeginFooter();
+        if (_scheduledOverlay.IsMoving)
+            DrawReminderMoveControls();
+        else if (UiButton.Draw("move", FontAwesomeIcon.ArrowsUpDownLeftRight, "Move Reminder", Variant.Secondary, tooltip: "Drag the reminder to reposition it, then return here to lock it in place."))
+            _scheduledOverlay.EnterMoveMode();
+    }
+
+    private void DrawLeadMinutes()
+    {
+        var minutes = (float)_config.ScheduledLeadMinutes;
+        if (!UiNumberField.Draw("lead", "Show it this many minutes before the session starts", ref minutes, 0f, MaximumLeadMinutes, LeadMinutesStep, 0))
+            return;
+
+        _config.ScheduledLeadMinutes = (int)minutes;
+        _config.Save();
+    }
+
+    private void DrawReminderMoveControls()
+    {
+        if (UiButton.Draw("lock", FontAwesomeIcon.Lock, "Lock Reminder in Place", Variant.Primary, tooltip: "Click to lock the reminder at its current position."))
+            _scheduledOverlay.ExitMoveMode();
+
+        const string resetLabel = "Reset Reminder Position";
+        UiWrap.BeforeButton(FontAwesomeIcon.Undo, resetLabel);
+        if (UiButton.Draw("reset", FontAwesomeIcon.Undo, resetLabel, Variant.Secondary, tooltip: "Snaps the reminder back to the top right of your screen."))
+            _scheduledOverlay.ResetPosition();
+    }
+
+    private void DrawNearbyGamesSettings()
+    {
+        using var card = UiCard.Begin("nearby", CardStyle.Panel, "Nearby Games");
+        if (!card.Success)
+            return;
+
+        var enabled = _config.NearbyGamesEnabled;
+        const string enabledTooltip = "Checks every 30 seconds for games such as Spin the Bottle being played where you are standing. Your location is scrambled on your PC, and is only sent when there is a game there.";
+        if (UiCheckbox.Draw("enabled", "Look for games near me", ref enabled, enabledTooltip))
         {
-            ImGui.SetTooltip(
-                "Shows a panel near the top right with the session details and\n" +
-                "buttons to start it now or cancel it.");
+            _config.NearbyGamesEnabled = enabled;
+            _config.Save();
         }
 
-        using (ImRaii.Disabled(!_config.ScheduledOverlayEnabled))
+        using var disabled = ImRaii.Disabled(!_config.NearbyGamesEnabled);
+        DrawNearbyWindowSetting();
+        DrawPropsSetting();
+        DrawPropSoundSettings();
+    }
+
+    private void DrawNearbyWindowSetting()
+    {
+        var opensItself = _config.NearbyWindowOpensItself;
+        const string tooltip = "Opens once when you arrive, and again if another game starts. You can always open it with /gwnearby.";
+        if (!UiCheckbox.Draw("window", "Open the Nearby Games window by itself", ref opensItself, tooltip))
+            return;
+
+        _config.NearbyWindowOpensItself = opensItself;
+        _config.Save();
+    }
+
+    private void DrawPropsSetting()
+    {
+        var showsProps = _config.PropsEnabled;
+        const string tooltip = "Shows things like the bottle on the floor. Only you and other players with Gamba Where can see them.";
+        if (!UiCheckbox.Draw("props", "Show the props of nearby games", ref showsProps, tooltip))
+            return;
+
+        _config.PropsEnabled = showsProps;
+        _config.Save();
+    }
+
+    private void DrawPropSoundSettings()
+    {
+        using var hidden = ImRaii.Disabled(!_config.PropsEnabled);
+
+        var playsSounds = _config.PropSoundEnabled;
+        const string soundTooltip = "Plays sounds such as the bottle spinning. They come from the prop and fade out as you walk away. Only changes what you hear.";
+        if (UiCheckbox.Draw("propSounds", "Play the sounds of props", ref playsSounds, soundTooltip))
         {
-            ImGui.Indent();
-
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted("Show it");
-            ImGui.SameLine();
-
-            ImGui.SetNextItemWidth(90f * ImGuiHelpers.GlobalScale);
-            var lead = _config.ScheduledLeadMinutes;
-            if (ImGui.InputInt("##ScheduledLeadMinutes", ref lead, 5))
-            {
-                _config.ScheduledLeadMinutes = System.Math.Clamp(lead, 0, 120);
-                _config.Save();
-            }
-
-            ImGui.SameLine();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted("minutes before the session starts");
-
-            ImGui.Spacing();
-
-            if (_scheduledOverlay.IsMoving)
-            {
-                if (UIHelper.IconTextButton(FontAwesomeIcon.Lock, "Lock Reminder in Place", "##LockReminder"))
-                    _scheduledOverlay.ExitMoveMode();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Click to lock the reminder at its current position.");
-
-                ImGui.SameLine();
-
-                if (UIHelper.IconTextButton(FontAwesomeIcon.Undo, "Reset Reminder Position", "##ResetReminderPos"))
-                    _scheduledOverlay.ResetPosition();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Snaps the reminder back to the top right of your screen.");
-            }
-            else
-            {
-                if (UIHelper.IconTextButton(FontAwesomeIcon.ArrowsUpDownLeftRight, "Move Reminder", "##MoveReminder"))
-                    _scheduledOverlay.EnterMoveMode();
-
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip("Drag the reminder to reposition it, then return here to lock it in place.");
-            }
-
-            ImGui.Unindent();
+            _config.PropSoundEnabled = playsSounds;
+            _config.Save();
         }
+
+        using var silent = ImRaii.Disabled(!_config.PropSoundEnabled);
+        var volume = _config.PropSoundVolume;
+        const string volumeTooltip = "How loud props are for you. They also follow the master and sound effects volume of the game.";
+        if (!UiNumberField.Draw("propVolume", "Sound volume · %", ref volume, 0, 100, volumeTooltip))
+            return;
+
+        _config.PropSoundVolume = volume;
+        _config.Save();
     }
 
     private void DrawMinimapHostSettings()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Minimap Host Icons");
+        using var card = UiCard.Begin("minimap", CardStyle.Panel, "Minimap Host Icons");
+        if (!card.Success)
+            return;
 
         var enabled = _config.MinimapHostIconsEnabled;
-        if (ImGui.Checkbox("Show a dice icon on the minimap for nearby hosts", ref enabled))
+        const string tooltip =
+            "Places a game-coloured dice marker on your minimap for any active host who is in your current area/instance. " +
+            "Hover the marker to see who they are. Uses the existing 30-second event refresh, so it adds no extra network traffic.";
+        if (UiCheckbox.Draw("enabled", "Show a dice icon on the minimap for nearby hosts", ref enabled, tooltip))
         {
             _config.MinimapHostIconsEnabled = enabled;
             _config.Save();
         }
 
-        if (ImGui.IsItemHovered())
+        UiText.Draw("Show markers for these games:", Tone.Muted);
+        DrawMinimapGames();
+    }
+
+    private void DrawMinimapGames()
+    {
+        _minimapGames.Clear();
+        foreach (var game in GambaEventsTab.KnownGameTypes)
         {
-            ImGui.SetTooltip(
-                "Places a game-coloured dice marker on your minimap for any active host\n" +
-                "who is in your current area/instance. Hover the marker to see who they are.\n" +
-                "Uses the existing 30-second event refresh, so it adds no extra network traffic.");
+            if (_config.IsMinimapGameTypeEnabled(game))
+                _minimapGames.Add(game);
         }
 
-        using (ImRaii.Disabled(!_config.MinimapHostIconsEnabled))
-        {
-            ImGui.Indent();
-            ImGui.TextDisabled("Show markers for these games:");
-            ImGui.Spacing();
+        var width = ImGui.GetContentRegionAvail().X;
+        if (!GamePill.DrawSelector(GambaEventsTab.KnownGameTypes, _minimapGames, width, "minimap", _config.MinimapHostIconsEnabled))
+            return;
 
-            foreach (var game in GambaEventsTab.KnownGameTypes)
-            {
-                var (_, accent) = GameTypeColours.ForGame(game);
-                var swatch = accent;
-                ImGui.ColorButton($"##MinimapSwatch_{game}", swatch,
-                    ImGuiColorEditFlags.NoTooltip | ImGuiColorEditFlags.NoAlpha,
-                    new Vector2(ImGui.GetTextLineHeight(), ImGui.GetTextLineHeight()));
-                ImGui.SameLine();
+        foreach (var game in GambaEventsTab.KnownGameTypes)
+            _config.MinimapHostGameTypeEnabled[game] = _minimapGames.Contains(game);
 
-                var gameEnabled = _config.IsMinimapGameTypeEnabled(game);
-                if (ImGui.Checkbox($"{game}##MinimapGame_{game}", ref gameEnabled))
-                {
-                    _config.MinimapHostGameTypeEnabled[game] = gameEnabled;
-                    _config.Save();
-                }
-            }
-
-            ImGui.Unindent();
-        }
+        _config.Save();
     }
 
     private void DrawThemeColours()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Theme Colours");
-        ImGui.Spacing();
+        var result = UiThemeEditor.Draw("theme");
+        if (result == ThemeEditorResult.None)
+            return;
 
-        var labelOffset = 100f * ImGuiHelpers.GlobalScale;
-        var pickerWidth = 200f * ImGuiHelpers.GlobalScale;
-
-        var primary = _config.PrimaryColour;
-        ImGui.Text("Primary");
-        ImGui.SameLine(labelOffset);
-        ImGui.SetNextItemWidth(pickerWidth);
-        if (ImGui.ColorEdit4("##PrimaryColour", ref primary, ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.DisplayHex))
-        {
-            primary.W = 1f;
-            _config.PrimaryColour = primary;
-            _config.Save();
-        }
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Used for card backgrounds, section panels, and borders.");
-
-        ImGui.SameLine();
-        if (UIHelper.IconTextButton(FontAwesomeIcon.Undo, "Reset", "##ResetPrimary"))
-        {
-            _config.PrimaryColour = Configuration.DefaultPrimaryColour;
-            _config.Save();
-        }
-
-        var secondary = _config.SecondaryColour;
-        ImGui.Text("Secondary");
-        ImGui.SameLine(labelOffset);
-        ImGui.SetNextItemWidth(pickerWidth);
-        if (ImGui.ColorEdit4("##SecondaryColour", ref secondary, ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.DisplayHex))
-        {
-            secondary.W = 1f;
-            _config.SecondaryColour = secondary;
-            _config.Save();
-        }
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Used for accent text, headings, and highlighted labels.");
-
-        ImGui.SameLine();
-        if (UIHelper.IconTextButton(FontAwesomeIcon.Undo, "Reset", "##ResetSecondary"))
-        {
-            _config.SecondaryColour = Configuration.DefaultSecondaryColour;
-            _config.Save();
-        }
+        _config.ThemeOverrides = Palette.ExportChanges();
+        _config.Save();
     }
 }

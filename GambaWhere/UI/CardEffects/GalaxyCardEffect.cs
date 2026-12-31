@@ -6,12 +6,11 @@ using GambaWhere.Services;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Galaxy Card Effect and shooting stars.</summary>
 public static class GalaxyCardEffect
 {
-    public static readonly Vector4 BaseColour = new(0.04f, 0.04f, 0.09f, 1f);
-
     private const string NebulaImage = "Profile Cards/galaxycard.png";
+
+    public static readonly Vector4 BaseColour = new(0.04f, 0.04f, 0.09f, 1f);
 
     private static readonly Vector4 SpaceTop = new(0.03f, 0.03f, 0.08f, 0.85f);
     private static readonly Vector4 SpaceBottom = new(0.10f, 0.05f, 0.18f, 0.85f);

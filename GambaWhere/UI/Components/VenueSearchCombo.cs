@@ -1,24 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
-using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
-using Dalamud.Interface.Utility.Raii;
+using PluginUI.Components;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Components;
 
-/// <summary>Combo box for searching and selecting a venue.</summary>
 public static class VenueSearchCombo
 {
+    private const string NoVenue = "No Venue";
+    private const int MaximumShown = 200;
+
     private static volatile string[] _venues = [];
     private static List<string> _filtered = [];
     private static volatile bool _filterDirty;
     private static string _search = string.Empty;
-    private static bool _wasOpen;
-    private static float _popupContentWidth;
-    private static float _heartButtonWidth;
+    private static string _appliedSearch = string.Empty;
+    private static string? _openId;
 
     public static void SetVenues(string[] venues)
     {
@@ -26,118 +25,106 @@ public static class VenueSearchCombo
         _filterDirty = true;
     }
 
-    public static bool Draw(string id, ref string? selectedVenueName, List<string> favourites, Action onFavouriteChanged)
+    public static bool Draw(string id, string label, ref string? selectedVenueName, List<string> favourites, Action onFavouriteChanged)
     {
-        if (_filterDirty)
+        using var combo = UiSearchCombo.Begin(id, label, selectedVenueName ?? NoVenue, ref _search, "Search venues...");
+        if (!combo.Success)
         {
-            RefreshFilter();
-            _filterDirty = false;
-        }
-
-        var preview = selectedVenueName ?? "No Venue";
-        var isOpen = ImGui.BeginCombo(id, preview);
-
-        if (!isOpen)
-        {
-            if (_wasOpen)
-            {
-                _search = string.Empty;
-                _wasOpen = false;
-            }
+            ForgetSearch(id);
             return false;
         }
 
-        if (!_wasOpen)
-        {
-            ImGui.SetKeyboardFocusHere();
-            _wasOpen = true;
-            _popupContentWidth = ImGui.GetContentRegionAvail().X;
-        }
+        _openId = id;
+        RefreshFilter();
 
         var changed = false;
-
-        ImGui.SetNextItemWidth(-1f);
-        if (ImGui.InputText("##VenueSearchInput", ref _search, 128))
-            RefreshFilter();
-
-        if (ImGui.Selectable("No Venue##NoVenueOpt", selectedVenueName == null))
+        if (combo.Option(NoVenue, selectedVenueName == null))
         {
             selectedVenueName = null;
             changed = true;
         }
 
-        ImGui.Separator();
+        changed |= DrawVenues(combo, true, ref selectedVenueName, favourites, onFavouriteChanged);
+        changed |= DrawVenues(combo, false, ref selectedVenueName, favourites, onFavouriteChanged);
+        if (_filtered.Count == 0)
+            combo.Empty("No venues match.");
 
-        var favSet = new HashSet<string>(favourites, StringComparer.OrdinalIgnoreCase);
-        var filteredFavs = _filtered.Where(v => favSet.Contains(v)).ToList();
-        var filteredNonFavs = _filtered.Where(v => !favSet.Contains(v)).ToList();
-
-        foreach (var venue in filteredFavs)
-            DrawRow(venue, ref selectedVenueName, ref changed, favourites, favSet, onFavouriteChanged);
-
-        if (filteredFavs.Count > 0 && filteredNonFavs.Count > 0)
-            ImGui.Separator();
-
-        foreach (var venue in filteredNonFavs)
-            DrawRow(venue, ref selectedVenueName, ref changed, favourites, favSet, onFavouriteChanged);
-
-        ImGui.EndCombo();
         return changed;
     }
 
-    private static void DrawRow(string venue, ref string? selectedVenueName, ref bool changed, List<string> favourites, HashSet<string> favSet, Action onFavouriteChanged)
+    private static bool DrawVenues(
+        UiSearchCombo.Scope combo,
+        bool drawFavourites,
+        ref string? selectedVenueName,
+        List<string> favourites,
+        Action onFavouriteChanged)
     {
-        var isFav = favSet.Contains(venue);
-        var isSelected = string.Equals(venue, selectedVenueName, StringComparison.OrdinalIgnoreCase);
+        var changed = false;
 
-        var heartW = _heartButtonWidth > 0f ? _heartButtonWidth : ImGui.GetFrameHeight();
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var selectableWidth = Math.Max(1f, _popupContentWidth - heartW - spacing);
-
-        if (ImGui.Selectable($"{venue}##{venue}", isSelected, ImGuiSelectableFlags.None, new Vector2(selectableWidth, 0)))
+        foreach (var venue in _filtered)
         {
-            selectedVenueName = venue;
-            changed = true;
-        }
+            var isFavourite = IsFavourite(venue, favourites);
+            if (isFavourite != drawFavourites)
+                continue;
 
-        ImGui.SameLine();
-
-        var heartColour = isFav
-            ? new Vector4(1f, 0.35f, 0.4f, 1f)
-            : new Vector4(0.4f, 0.4f, 0.4f, 1f);
-
-        using (ImRaii.PushColor(ImGuiCol.Button, Vector4.Zero))
-        using (ImRaii.PushColor(ImGuiCol.ButtonHovered, new Vector4(1f, 1f, 1f, 0.1f)))
-        using (ImRaii.PushColor(ImGuiCol.ButtonActive, new Vector4(1f, 1f, 1f, 0.2f)))
-        using (ImRaii.PushColor(ImGuiCol.Text, heartColour))
-        {
-            if (ImGuiComponents.IconButton($"##heart{venue}", FontAwesomeIcon.Heart))
+            var isSelected = string.Equals(venue, selectedVenueName, StringComparison.OrdinalIgnoreCase);
+            var tone = isFavourite ? Tone.Error : Tone.Disabled;
+            var tooltip = isFavourite ? "Remove from favourites" : "Add to favourites";
+            if (combo.OptionWithAction(venue, isSelected, FontAwesomeIcon.Heart, tone, tooltip, out var isToggled))
             {
-                if (isFav)
-                    favourites.RemoveAll(v => string.Equals(v, venue, StringComparison.OrdinalIgnoreCase));
-                else
-                    favourites.Add(venue);
-                onFavouriteChanged();
+                selectedVenueName = venue;
+                changed = true;
             }
+
+            if (!isToggled)
+                continue;
+
+            ToggleFavourite(venue, isFavourite, favourites);
+            onFavouriteChanged();
+            break;
         }
 
-        if (_heartButtonWidth <= 0f)
-            _heartButtonWidth = ImGui.GetItemRectSize().X;
+        return changed;
+    }
+
+    private static bool IsFavourite(string venue, List<string> favourites)
+    {
+        foreach (var favourite in favourites)
+        {
+            if (string.Equals(favourite, venue, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void ToggleFavourite(string venue, bool isFavourite, List<string> favourites)
+    {
+        if (isFavourite)
+            favourites.RemoveAll(v => string.Equals(v, venue, StringComparison.OrdinalIgnoreCase));
+        else
+            favourites.Add(venue);
+    }
+
+    private static void ForgetSearch(string id)
+    {
+        if (_openId != id)
+            return;
+
+        _openId = null;
+        _search = string.Empty;
     }
 
     private static void RefreshFilter()
     {
-        var venues = _venues;
-
-        if (string.IsNullOrWhiteSpace(_search))
-        {
-            _filtered = venues.Take(200).ToList();
+        if (!_filterDirty && _search == _appliedSearch)
             return;
-        }
 
-        _filtered = venues
-            .Where(v => v.Contains(_search, StringComparison.OrdinalIgnoreCase))
-            .Take(200)
+        _filterDirty = false;
+        _appliedSearch = _search;
+        _filtered = _venues
+            .Where(v => v.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase))
+            .Take(MaximumShown)
             .ToList();
     }
 }

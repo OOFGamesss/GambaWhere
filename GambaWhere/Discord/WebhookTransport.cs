@@ -12,7 +12,6 @@ using GambaWhere.Config;
 
 namespace GambaWhere.Discord;
 
-/// <summary>Wire delivery for Discord webhooks</summary>
 internal static class WebhookTransport
 {
     public static async Task<HttpResponseMessage> SendAsync(

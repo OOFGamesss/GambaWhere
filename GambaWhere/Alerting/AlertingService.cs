@@ -5,18 +5,16 @@ using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
-using GambaWhere.Models;
 using GambaWhere.Config;
+using GambaWhere.Models;
 using GambaWhere.State;
 using GambaWhere.UI.Tabs;
 
 namespace GambaWhere.Alerting;
 
-/// <summary>Watches refreshed event data and raises chat and toast alerts for matching rules.</summary>
 public sealed class AlertingService : IDisposable
 {
-    public const uint LinkId = 2;
-
+    private const uint LinkId = 2;
     private const ushort AlertColour = 25;
     private const string CharacterMarker = " by ";
     private const string ChatSourceTag = "Gamba Where";

@@ -3,7 +3,6 @@ using System.Globalization;
 
 namespace GambaWhere.Utility;
 
-/// <summary>Server Time helpers.</summary>
 public static class ServerTime
 {
     public static DateTime ToUtc(int year, int month, int day, int hour, int minute)

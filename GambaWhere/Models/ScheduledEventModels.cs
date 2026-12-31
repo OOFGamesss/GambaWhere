@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Scheduled session API models: the schedule read model, its create, page and advance response wrappers and the create, edit and advance request bodies.</summary>
 public class ScheduledEventResponse
 {
     [JsonPropertyName("id")]

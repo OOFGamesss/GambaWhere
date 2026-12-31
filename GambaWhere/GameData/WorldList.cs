@@ -5,7 +5,6 @@ using Lumina.Excel.Sheets;
 
 namespace GambaWhere.GameData;
 
-/// <summary>Builds and caches the sorted list of public world names from the Lumina World sheet.</summary>
 public static class WorldList
 {
     private static string[]? _cache;

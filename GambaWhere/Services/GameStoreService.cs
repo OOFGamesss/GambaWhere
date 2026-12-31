@@ -9,7 +9,6 @@ using GambaWhere.Models;
 
 namespace GambaWhere.Services;
 
-/// <summary>Fetches the game store listings on plugin load and whenever the Game Store tab is selected, caching the last good result in the config so the store still works offline.</summary>
 public sealed class GameStoreService : IDisposable
 {
     private readonly GambaWhereClient _client;

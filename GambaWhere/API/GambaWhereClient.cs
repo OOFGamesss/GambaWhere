@@ -6,7 +6,6 @@ using Dalamud.Plugin.Services;
 
 namespace GambaWhere.API;
 
-/// <summary>HTTP client for the GambaWhere API</summary>
 public partial class GambaWhereClient : IDisposable
 {
     private const string BaseUrl = "https://api.oofgames.fyi/v1/";

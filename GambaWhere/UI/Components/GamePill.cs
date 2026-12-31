@@ -1,170 +1,158 @@
-using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
+using PluginUI.Fonts;
 
 namespace GambaWhere.UI.Components;
 
-/// <summary>
-/// Pill overlay to display current session info.
-/// </summary>
 public static class GamePill
 {
-    private const float HPad = 10f;
-    private const float VPad = 4f;
-    private const float CheckGap = 6f;
+    private const float SidePadding = 10f;
+    private const float VerticalPadding = 4f;
+    private const float Gap = 6f;
+    private const float OutlineSize = 1f;
+    private const float QuietOpacity = 0.35f;
+    private const float StrongOpacity = 0.8f;
+    private const float DisabledOpacity = 0.4f;
 
     public static Vector2 CalcSize(string game, bool withCheckbox = false)
     {
+        using var font = UiFonts.Push(TextSize.Small);
+
         var scale = ImGuiHelpers.GlobalScale;
         var textSize = ImGui.CalcTextSize(game);
-        var width = textSize.X + HPad * 2f * scale;
+        var width = textSize.X + (SidePadding * 2f * scale);
         if (withCheckbox)
-            width += textSize.Y + CheckGap * scale;
-        return new Vector2(width, textSize.Y + VPad * 2f * scale);
+            width += textSize.Y + (Gap * scale);
+
+        return new Vector2(width, textSize.Y + (VerticalPadding * 2f * scale));
     }
 
     public static void Draw(string game)
     {
         var size = CalcSize(game);
-        Render(ImGui.GetWindowDrawList(), ImGui.GetCursorScreenPos(), size, game, selected: true, hovered: false, showCheckbox: false);
         ImGui.Dummy(size);
+        Paint(ImGui.GetItemRectMin(), size, game, true, false);
     }
 
     public static bool DrawToggle(string game, bool selected, string idSuffix = "")
     {
-        var size = CalcSize(game, withCheckbox: true);
-        var clicked = ImGui.InvisibleButton($"##pill_{game}_{idSuffix}", size);
+        using var id = ImRaii.PushId(idSuffix);
+
+        var size = CalcSize(game, true);
+        var clicked = ImGui.InvisibleButton(game, size);
         if (ImGui.IsItemHovered())
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-        Render(ImGui.GetWindowDrawList(), ImGui.GetItemRectMin(), size, game, selected, ImGui.IsItemHovered(), showCheckbox: true);
+
+        Paint(ImGui.GetItemRectMin(), size, game, selected, true);
         return clicked;
-    }
-
-    public static float CalcWrappedHeight(IReadOnlyList<string> games, float wrapWidth)
-    {
-        if (games.Count == 0)
-            return 0f;
-
-        var spacing = ImGui.GetStyle().ItemSpacing;
-        var rowHeight = CalcSize(games[0]).Y;
-        var x = 0f;
-        var rows = 1;
-
-        for (var i = 0; i < games.Count; i++)
-        {
-            var w = CalcSize(games[i]).X;
-            if (i == 0)
-            {
-                x = w;
-            }
-            else if (x + spacing.X + w <= wrapWidth)
-            {
-                x += spacing.X + w;
-            }
-            else
-            {
-                rows++;
-                x = w;
-            }
-        }
-
-        return rows * rowHeight + (rows - 1) * spacing.Y;
     }
 
     public static void DrawList(IReadOnlyList<string> games, float wrapWidth)
     {
-        if (games.Count == 0)
-            return;
-
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var rightLimit = ImGui.GetCursorScreenPos().X + wrapWidth;
+        var right = ImGui.GetCursorScreenPos().X + wrapWidth;
 
         for (var i = 0; i < games.Count; i++)
         {
-            if (i > 0 && ImGui.GetItemRectMax().X + spacing + CalcSize(games[i]).X <= rightLimit)
-                ImGui.SameLine();
+            if (i > 0)
+                ContinueLine(CalcSize(games[i]).X, right);
+
             Draw(games[i]);
         }
     }
 
-    public static void DrawSelector(IReadOnlyList<string> options, HashSet<string> selected, float wrapWidth, string idSuffix = "")
+    public static bool DrawSelector(IReadOnlyList<string> options, HashSet<string> selected, float wrapWidth, string idSuffix = "", bool enabled = true)
     {
-        if (options.Count == 0)
-            return;
+        using var disabled = ImRaii.Disabled(!enabled);
+        using var fade = ImRaii.PushStyle(ImGuiStyleVar.Alpha, DisabledOpacity, !enabled);
 
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var rightLimit = ImGui.GetCursorScreenPos().X + wrapWidth;
+        var right = ImGui.GetCursorScreenPos().X + wrapWidth;
+        var changed = false;
 
         for (var i = 0; i < options.Count; i++)
         {
-            if (i > 0 && ImGui.GetItemRectMax().X + spacing + CalcSize(options[i], withCheckbox: true).X <= rightLimit)
-                ImGui.SameLine();
+            if (i > 0)
+                ContinueLine(CalcSize(options[i], true).X, right);
 
             var isSelected = selected.Contains(options[i]);
-            if (DrawToggle(options[i], isSelected, idSuffix))
-            {
-                if (isSelected)
-                    selected.Remove(options[i]);
-                else
-                    selected.Add(options[i]);
-            }
+            if (!DrawToggle(options[i], isSelected, idSuffix))
+                continue;
+
+            changed = true;
+            if (isSelected)
+                selected.Remove(options[i]);
+            else
+                selected.Add(options[i]);
         }
+
+        return changed;
     }
 
-    private static void Render(ImDrawListPtr dl, Vector2 pos, Vector2 size, string game, bool selected, bool hovered, bool showCheckbox)
+    private static void ContinueLine(float width, float right)
     {
-        var scale = ImGuiHelpers.GlobalScale;
-        var (bg, accent) = EventCardRenderer.GetGameTypeColors(game);
-        var rounding = size.Y * 0.5f;
-
-        var fillAlpha = (selected ? 0.30f : 0.12f) + (hovered ? 0.10f : 0f);
-        dl.AddRectFilled(pos, pos + size, ImGui.GetColorU32(new Vector4(bg.X, bg.Y, bg.Z, fillAlpha)), rounding);
-
-        var borderAlpha = selected ? 0.80f : 0.35f;
-        dl.AddRect(pos, pos + size, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, borderAlpha)),
-            rounding, ImDrawFlags.None, 1f * scale);
-
-        var textSize = ImGui.CalcTextSize(game);
-        var textCol = new Vector4(accent.X, accent.Y, accent.Z, selected ? 1f : 0.80f);
-
-        if (showCheckbox)
+        var gap = Gap * ImGuiHelpers.GlobalScale;
+        var nextRight = ImGui.GetItemRectMax().X + gap + width;
+        if (nextRight <= right)
         {
-            var box = size.Y - VPad * 2f * scale;
-            var boxPos = new Vector2(pos.X + HPad * scale, pos.Y + (size.Y - box) * 0.5f);
-            DrawCheckbox(dl, boxPos, box, accent, selected, scale);
-
-            var textPos = new Vector2(boxPos.X + box + CheckGap * scale, pos.Y + (size.Y - textSize.Y) * 0.5f);
-            dl.AddText(textPos, ImGui.GetColorU32(textCol), game);
-        }
-        else
-        {
-            var textPos = new Vector2(pos.X + (size.X - textSize.X) * 0.5f, pos.Y + (size.Y - textSize.Y) * 0.5f);
-            dl.AddText(textPos, ImGui.GetColorU32(textCol), game);
-        }
-    }
-
-    private static void DrawCheckbox(ImDrawListPtr dl, Vector2 pos, float box, Vector4 accent, bool selected, float scale)
-    {
-        var rounding = 2f * scale;
-        var max = pos + new Vector2(box, box);
-
-        if (!selected)
-        {
-            dl.AddRect(pos, max, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.7f)),
-                rounding, ImDrawFlags.None, 1.5f * scale);
+            ImGui.SameLine(0f, gap);
             return;
         }
 
-        dl.AddRectFilled(pos, max, ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.95f)), rounding);
+        var spacing = ImGui.GetStyle().ItemSpacing.Y;
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() - spacing + gap);
+    }
 
-        var tick = ImGui.GetColorU32(new Vector4(0.10f, 0.10f, 0.10f, 1f));
-        var thick = Math.Max(1.5f, 2f * scale);
-        var p1 = pos + new Vector2(box * 0.22f, box * 0.52f);
-        var p2 = pos + new Vector2(box * 0.42f, box * 0.72f);
-        var p3 = pos + new Vector2(box * 0.78f, box * 0.26f);
-        dl.AddLine(p1, p2, tick, thick);
-        dl.AddLine(p2, p3, tick, thick);
+    private static void Paint(Vector2 min, Vector2 size, string game, bool selected, bool showCheckbox)
+    {
+        using var font = UiFonts.Push(TextSize.Small);
+
+        var scale = ImGuiHelpers.GlobalScale;
+        var drawList = ImGui.GetWindowDrawList();
+        var max = min + size;
+        var rounding = size.Y * 0.5f;
+        var (_, accent) = EventCardRenderer.GetGameTypeColors(game);
+        var outline = accent with { W = selected ? StrongOpacity : QuietOpacity };
+        var isHovered = showCheckbox && ImGui.IsItemHovered();
+        var fill = ImGui.GetColorU32(isHovered ? ImGuiCol.FrameBgHovered : ImGuiCol.FrameBg);
+        var textColour = ImGui.GetColorU32(selected ? accent : accent with { W = StrongOpacity });
+        var textLeft = min.X + (SidePadding * scale);
+        var textTop = min.Y + (VerticalPadding * scale);
+
+        drawList.AddRectFilled(min, max, fill, rounding);
+        drawList.AddRect(min, max, ImGui.GetColorU32(outline), rounding, ImDrawFlags.None, OutlineSize * scale);
+
+        if (showCheckbox)
+        {
+            var boxSize = ImGui.GetTextLineHeight();
+            PaintCheckbox(drawList, new Vector2(textLeft, textTop), boxSize, accent, selected);
+            textLeft += boxSize + (Gap * scale);
+        }
+
+        drawList.AddText(new Vector2(textLeft, textTop), textColour, game);
+    }
+
+    private static void PaintCheckbox(ImDrawListPtr drawList, Vector2 min, float size, Vector4 accent, bool selected)
+    {
+        var scale = ImGuiHelpers.GlobalScale;
+        var max = min + new Vector2(size);
+        var rounding = 3f * scale;
+
+        if (!selected)
+        {
+            var outline = ImGui.GetColorU32(accent with { W = StrongOpacity });
+            drawList.AddRect(min, max, outline, rounding, ImDrawFlags.None, OutlineSize * scale);
+            return;
+        }
+
+        var tick = ImGui.GetColorU32(ImGuiCol.FrameBg);
+        var thickness = 2f * scale;
+        var left = min + new Vector2(size * 0.22f, size * 0.52f);
+        var bottom = min + new Vector2(size * 0.42f, size * 0.72f);
+        var right = min + new Vector2(size * 0.78f, size * 0.26f);
+        drawList.AddRectFilled(min, max, ImGui.GetColorU32(accent), rounding);
+        drawList.AddLine(left, bottom, tick, thickness);
+        drawList.AddLine(bottom, right, tick, thickness);
     }
 }

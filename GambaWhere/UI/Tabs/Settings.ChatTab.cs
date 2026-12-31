@@ -1,93 +1,97 @@
 using System;
-using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using FFXIVClientStructs.FFXIV.Client.UI;
-using GambaWhere.UI.Components;
-using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-// Chat settings sub-tab: companion plugin detection and in-game alert options.
 public partial class SettingsTab
 {
     private static readonly string[] SoundEffectOptions = BuildSoundEffectOptions();
 
     public void DrawChatSection()
     {
-        ImGui.Spacing();
+        using var columns = UiColumns.Begin("chat", [1f, 1f]);
         DrawCompanionPluginDetection();
-        ImGui.Spacing();
-        ImGui.Separator();
-        ImGui.Spacing();
+        columns.Next();
         DrawAlertOptions();
     }
 
     private void DrawCompanionPluginDetection()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Companion Plugin Detection");
+        using var card = UiCard.Begin("companion", CardStyle.Panel, "Companion Plugin Detection", stretch: true);
+        if (!card.Success)
+            return;
 
         var enabled = _config.AutoSessionDetection;
+        const string tooltip =
+            "When a supported companion plugin opens (e.g. Chocobo Racing), a chat message will appear reminding you to start a session, " +
+            "with a clickable link that opens Gamba Where and pre-selects the correct game type for you.";
+        if (!UiCheckbox.Draw("enabled", "Remind to start a session on companion plugin open", ref enabled, tooltip))
+            return;
 
-        if (ImGui.Checkbox("Remind to start a session on companion plugin open", ref enabled))
-        {
-            _config.AutoSessionDetection = enabled;
-            _config.Save();
-        }
-
-        if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip(
-                "When a supported companion plugin opens (e.g. Chocobo Racing), a chat\n" +
-                "message will appear reminding you to start a session, with a clickable link\n" +
-                "that opens Gamba Where and pre-selects the correct game type for you.");
-        }
+        _config.AutoSessionDetection = enabled;
+        _config.Save();
     }
 
     private void DrawAlertOptions()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Alerts");
+        using var card = UiCard.Begin("alerts", CardStyle.Panel, "Alerts", stretch: true);
+        if (!card.Success)
+            return;
 
         var toastEnabled = _config.AlertToastEnabled;
-        if (ImGui.Checkbox("Show popup notification when an alert fires", ref toastEnabled))
+        if (UiCheckbox.Draw("toast", "Show popup notification when an alert fires", ref toastEnabled))
         {
             _config.AlertToastEnabled = toastEnabled;
             _config.Save();
         }
 
         var soundEnabled = _config.AlertSoundEnabled;
-        if (ImGui.Checkbox("Play sound effect when an alert fires", ref soundEnabled))
+        if (UiCheckbox.Draw("sound", "Play sound effect when an alert fires", ref soundEnabled))
         {
             _config.AlertSoundEnabled = soundEnabled;
             _config.Save();
         }
 
-        using (ImRaii.Disabled(!_config.AlertSoundEnabled))
-        {
-            ImGui.Indent();
-
-            ImGui.Text("Sound:");
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(120f);
-
-            var idx = Math.Clamp(_config.AlertSoundEffectId - 1, 0, SoundEffectOptions.Length - 1);
-            if (ImGui.Combo("##AlertSe", ref idx, SoundEffectOptions, SoundEffectOptions.Length))
-            {
-                _config.AlertSoundEffectId = idx + 1;
-                _config.Save();
-            }
-
-            ImGui.SameLine();
-            if (UIHelper.IconTextButton(FontAwesomeIcon.VolumeUp, "Test", "##TestSound"))
-                PlaySoundEffect(Math.Clamp(_config.AlertSoundEffectId, 1, 16));
-
-            ImGui.Unindent();
-        }
+        DrawSoundPicker();
 
         var pauseInDuty = _config.AlertPauseInDuty;
-        if (ImGui.Checkbox("Silence alerts while in a duty", ref pauseInDuty))
+        if (UiCheckbox.Draw("duty", "Silence alerts while in a duty", ref pauseInDuty))
         {
             _config.AlertPauseInDuty = pauseInDuty;
+            _config.Save();
+        }
+    }
+
+    private void DrawSoundPicker()
+    {
+        using var disabled = ImRaii.Disabled(!_config.AlertSoundEnabled);
+        using var columns = UiColumns.Begin("soundPicker", [1f, 0f], 0f);
+
+        var selected = Math.Clamp(_config.AlertSoundEffectId - 1, 0, SoundEffectOptions.Length - 1);
+        using (var combo = UiCombo.Begin("effect", "Sound", SoundEffectOptions[selected]))
+        {
+            if (combo.Success)
+                DrawSoundOptions(combo, selected);
+        }
+
+        columns.NextBelowLabel();
+        if (UiButton.Draw("test", FontAwesomeIcon.VolumeUp, "Test", Variant.Secondary))
+            PlaySoundEffect(Math.Clamp(_config.AlertSoundEffectId, 1, SoundEffectOptions.Length));
+    }
+
+    private void DrawSoundOptions(UiCombo.Scope combo, int selected)
+    {
+        for (var i = 0; i < SoundEffectOptions.Length; i++)
+        {
+            if (!combo.Option(SoundEffectOptions[i], i == selected))
+                continue;
+
+            _config.AlertSoundEffectId = i + 1;
             _config.Save();
         }
     }

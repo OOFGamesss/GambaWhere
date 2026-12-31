@@ -10,7 +10,6 @@ using GambaWhere.Utility;
 
 namespace GambaWhere.Discord;
 
-/// <summary>Builds the content of Discord webhook posts.</summary>
 internal static class WebhookProfile
 {
     public const string DisplayName = "Gamba Where";

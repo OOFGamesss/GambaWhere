@@ -3,7 +3,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 
-// GambaWhere IPC v2 - window opened template.
+// GambaWhere IPC - window opened template.
 //
 // Drop this file into your plugin, change the namespace, fill in the TODOs, construct it once during
 // plugin start up and dispose it on unload. It tells GambaWhere, in real time, that your plugin window
@@ -15,9 +15,8 @@ namespace YourPlugin.IPC;
 
 public sealed class GambaWhereWindowOpened : IDisposable
 {
-    // TODO: the name shown to the host. If your game already ships in GambaWhere's built in catalogue,
-    //       use the exact same companion plugin name so GambaWhere replaces the old entry rather than
-    //       listing you twice. 1 to 32 characters, no URLs or HTML.
+    // TODO: the name shown to the host. Use the same name in your rules class and keep it the same
+    //       between releases, so GambaWhere does not list you twice. 1 to 32 characters, no URLs or HTML.
     private const string PluginName = "Your Plugin Name";
 
     // TODO: one of GambaWhere's categories (see README.md). Must match exactly, case sensitive.
@@ -38,11 +37,6 @@ public sealed class GambaWhereWindowOpened : IDisposable
         //       or just call NotifyWindowOpened() directly from OnOpen().
     }
 
-    public void Dispose()
-    {
-        // TODO: unsubscribe from your window opened event here, mirroring the constructor.
-    }
-
     // Call this the instant your window opens. It is safe to call repeatedly; GambaWhere coalesces
     // repeat opens within two seconds, so you do not need to throttle it.
     public void NotifyWindowOpened()
@@ -57,5 +51,10 @@ public sealed class GambaWhereWindowOpened : IDisposable
             // GambaWhere is not installed or is an older version. Safe to ignore and retry next time.
             _log.Debug($"GambaWhere WindowOpened IPC unavailable: {ex.Message}");
         }
+    }
+
+    public void Dispose()
+    {
+        // TODO: unsubscribe from your window opened event here, mirroring the constructor.
     }
 }

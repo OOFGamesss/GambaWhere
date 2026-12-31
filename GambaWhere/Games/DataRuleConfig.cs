@@ -3,14 +3,20 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Utility.Raii;
 using GambaWhere.UI.Components;
+using PluginUI.Components;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.Games;
 
-/// <summary>A game's editable rule configuration.</summary>
 public interface IRuleConfig
 {
     string GameType { get; }
+
+    bool HasFields { get; }
 
     bool Draw();
 
@@ -23,6 +29,13 @@ public interface IRuleConfig
 
 public sealed class DataRuleConfig : IRuleConfig
 {
+    private const float MinimumFieldWidth = 190f;
+    private const int MaximumColumns = 4;
+    private const float OddsStep = 0.1f;
+    private const int OddsDecimals = 2;
+
+    private static readonly float[][] Weights = [[1f], [1f, 1f], [1f, 1f, 1f], [1f, 1f, 1f, 1f]];
+
     private readonly string _categoryKey;
     private readonly IReadOnlyList<RuleField> _fields;
     private readonly string? _emptyMessage;
@@ -40,93 +53,20 @@ public sealed class DataRuleConfig : IRuleConfig
 
     public string GameType => _categoryKey;
 
+    public bool HasFields => _fields.Count > 0;
+
     public bool Draw()
     {
         if (_fields.Count == 0)
         {
-            ImGui.TextDisabled(_emptyMessage ?? "This game has no configurable rules.");
+            UiText.Draw(_emptyMessage ?? "This game has no configurable rules.", Tone.Muted);
             return false;
         }
 
-        var changed = false;
-
-        using var grid = RuleGrid.Begin($"##{_categoryKey}_rules");
-        foreach (var field in _fields)
-        {
-            grid.Cell();
-            changed |= DrawField(field);
-        }
-
+        using var id = ImRaii.PushId(_categoryKey);
+        var changed = DrawGrid("fields", false);
+        changed |= DrawGrid("toggles", true);
         return changed;
-    }
-
-    private bool DrawField(RuleField field)
-    {
-        var id = $"##{field.Name}";
-        var before = _values[field.Name];
-
-        switch (field.Kind)
-        {
-            case RuleKind.Money:
-            {
-                var v = (int)_values[field.Name];
-                HostField.Money(field.Label, id, ref v);
-                _values[field.Name] = ClampInt(field, v);
-                break;
-            }
-            case RuleKind.Int:
-            {
-                var v = (int)_values[field.Name];
-                HostField.Int(field.Label, id, ref v);
-                _values[field.Name] = ClampInt(field, v);
-                break;
-            }
-            case RuleKind.Float:
-            {
-                var v = (float)_values[field.Name];
-                HostField.Float(field.Label, id, ref v);
-                _values[field.Name] = field.Min.HasValue ? ClampToMinF(v, (float)field.Min.Value) : v;
-                break;
-            }
-            case RuleKind.Toggle:
-            {
-                var v = (bool)_values[field.Name];
-                HostField.Toggle(field.Label, id, ref v);
-                _values[field.Name] = v;
-                break;
-            }
-            case RuleKind.Text:
-            {
-                var v = (string)_values[field.Name];
-                HostField.Text(field.Label, id, ref v, field.TextMax);
-                _values[field.Name] = v;
-                break;
-            }
-            case RuleKind.Combo:
-            {
-                var current = (string)_values[field.Name];
-                HostField.Combo(field.Label, id, current, () =>
-                {
-                    if (field.Options == null)
-                        return;
-                    foreach (var option in field.Options)
-                        if (ImGui.Selectable(option, current == option))
-                            _values[field.Name] = option;
-                });
-                break;
-            }
-            case RuleKind.ItemSearch:
-            {
-                HostField.Label(field.Label);
-                ImGui.SetNextItemWidth(-1);
-                var v = (uint)_values[field.Name];
-                ItemSearchCombo.Draw(id, ref v);
-                _values[field.Name] = v;
-                break;
-            }
-        }
-
-        return !Equals(before, _values[field.Name]);
     }
 
     public Dictionary<string, object> ToApiPayload()
@@ -195,6 +135,143 @@ public sealed class DataRuleConfig : IRuleConfig
                     break;
             }
         }
+    }
+
+    private bool DrawGrid(string id, bool drawToggles)
+    {
+        using var gridId = ImRaii.PushId(id);
+
+        var weights = ColumnWeights();
+        var changed = false;
+        var next = NextField(-1, drawToggles);
+
+        while (next < _fields.Count)
+        {
+            using var rowId = ImRaii.PushId(next);
+            using var row = UiColumns.Begin("row", weights, 0f);
+
+            for (var column = 0; column < weights.Length; column++)
+            {
+                if (column > 0)
+                    row.Next();
+
+                if (next >= _fields.Count)
+                    continue;
+
+                changed |= DrawField(_fields[next]);
+                next = NextField(next, drawToggles);
+            }
+        }
+
+        return changed;
+    }
+
+    private int NextField(int current, bool wantToggle)
+    {
+        for (var i = current + 1; i < _fields.Count; i++)
+        {
+            var isToggle = _fields[i].Kind == RuleKind.Toggle;
+            if (isToggle == wantToggle)
+                return i;
+        }
+
+        return _fields.Count;
+    }
+
+    private bool DrawField(RuleField field)
+    {
+        var before = _values[field.Name];
+
+        switch (field.Kind)
+        {
+            case RuleKind.Money:
+                DrawMoney(field);
+                break;
+            case RuleKind.Int:
+                DrawInt(field);
+                break;
+            case RuleKind.Float:
+                DrawFloat(field);
+                break;
+            case RuleKind.Toggle:
+                DrawToggle(field);
+                break;
+            case RuleKind.Text:
+                DrawText(field);
+                break;
+            case RuleKind.Combo:
+                DrawCombo(field);
+                break;
+            case RuleKind.ItemSearch:
+                DrawItemSearch(field);
+                break;
+        }
+
+        return !Equals(before, _values[field.Name]);
+    }
+
+    private void DrawMoney(RuleField field)
+    {
+        var value = (int)_values[field.Name];
+        UiAmountField.Draw(field.Name, field.Label, ref value);
+        _values[field.Name] = ClampInt(field, value);
+    }
+
+    private void DrawInt(RuleField field)
+    {
+        var value = (int)_values[field.Name];
+        UiNumberField.Draw(field.Name, field.Label, ref value, int.MinValue, int.MaxValue);
+        _values[field.Name] = ClampInt(field, value);
+    }
+
+    private void DrawFloat(RuleField field)
+    {
+        var value = (float)_values[field.Name];
+        UiNumberField.Draw(field.Name, field.Label, ref value, float.MinValue, float.MaxValue, OddsStep, OddsDecimals);
+        _values[field.Name] = field.Min.HasValue ? ClampToMinF(value, (float)field.Min.Value) : value;
+    }
+
+    private void DrawToggle(RuleField field)
+    {
+        var value = (bool)_values[field.Name];
+        UiCheckbox.Draw(field.Name, field.Label, ref value);
+        _values[field.Name] = value;
+    }
+
+    private void DrawText(RuleField field)
+    {
+        var value = (string)_values[field.Name];
+        UiTextField.Draw(field.Name, field.Label, ref value, field.TextMax);
+        _values[field.Name] = value;
+    }
+
+    private void DrawCombo(RuleField field)
+    {
+        var current = (string)_values[field.Name];
+        using var combo = UiCombo.Begin(field.Name, field.Label, current);
+        if (!combo.Success || field.Options == null)
+            return;
+
+        foreach (var option in field.Options)
+        {
+            if (combo.Option(option, current == option))
+                _values[field.Name] = option;
+        }
+    }
+
+    private void DrawItemSearch(RuleField field)
+    {
+        var value = (uint)_values[field.Name];
+        ItemSearchCombo.Draw(field.Name, field.Label, ref value);
+        _values[field.Name] = value;
+    }
+
+    private static float[] ColumnWeights()
+    {
+        var available = ImGui.GetContentRegionAvail().X;
+        var fieldWidth = MinimumFieldWidth * ImGuiHelpers.GlobalScale;
+        var count = Math.Clamp((int)(available / fieldWidth), 1, MaximumColumns);
+        return Weights[count - 1];
     }
 
     private static object InitialValue(RuleField field) => field.Kind switch

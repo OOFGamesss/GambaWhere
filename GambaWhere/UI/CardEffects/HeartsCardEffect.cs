@@ -5,7 +5,6 @@ using Dalamud.Interface.Utility;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Booster Hearts Card Effect showing floating and beating hearts.</summary>
 public static class HeartsCardEffect
 {
     private static readonly Vector4 Crimson = new(0.70f, 0.09f, 0.14f, 1f);

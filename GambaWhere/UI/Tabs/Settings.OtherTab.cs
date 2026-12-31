@@ -1,27 +1,23 @@
-using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using GambaWhere.UI.Components;
-using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-// Other settings sub-tab: image cache information and clearing.
 public partial class SettingsTab
 {
-    public void DrawOtherSection()
-    {
-        ImGui.Spacing();
-        DrawImageCacheSettings();
-    }
+    public void DrawOtherSection() => DrawImageCacheSettings();
 
     private void DrawImageCacheSettings()
     {
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), "Image Cache");
+        using var card = UiCard.Begin("imageCache", CardStyle.Panel, "Image Cache");
+        if (!card.Success)
+            return;
 
         var count = _imageService.GetCachedImageCount();
-        ImGui.TextUnformatted($"Cached images stored: {count}");
+        UiText.Draw($"Cached images stored: {count}");
 
-        if (UIHelper.IconTextButton(FontAwesomeIcon.Trash, "Clear Image Cache", "##ClearImageCache"))
+        if (UiButton.Draw("clear", FontAwesomeIcon.Trash, "Clear Image Cache", Variant.Danger))
             _imageService.ClearCache();
     }
 }

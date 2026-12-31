@@ -4,53 +4,52 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
-using GambaWhere.Config;
 using GambaWhere.Models;
 using GambaWhere.Services;
 using GambaWhere.UI.Components;
 using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Fonts;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-/// <summary>Game store tab showing the approved games from the API as searchable, filterable full width cards.</summary>
 public class GameListTab
 {
-    private const float FilterWidth = 130f;
-    private const float ImageSize = 80f;
-    private const float ImagePadding = 8f;
-    private const float ParagraphGap = 3f;
-
-    private const string WarningHeading = "Third Party Software";
-    private const string WarningBody =
-        "These games are made by third party developers and are not reviewed or vetted by OOF Games. "
+    private const string WarningMessage =
+        "Third Party Software\n"
+        + "These games are made by third party developers and are not reviewed or vetted by OOF Games. "
         + "Install and use them at your own risk. OOF Games accepts no responsibility for any harm or "
         + "damage caused by third party software.";
-
-    private static readonly Vector4 WarningText = new(1f, 0.65f, 0.25f, 1f);
-    private static readonly Vector4 WarningYellow = new(1f, 0.83f, 0.25f, 1f);
+    private const string InstallDialogId = "installDialog";
+    private const string DiscordLogo = "Icons/discordlogo.png";
+    private const int SearchLength = 128;
+    private const int CopiedMilliseconds = 2000;
+    private const float PictureSize = 80f;
+    private const float BadgeDrop = 5f;
+    private const float FilterStackWidth = 480f;
+    private const float FooterStackWidth = 440f;
 
     private readonly ImageService _imageService;
-    private readonly Configuration _config;
     private readonly GameStoreService _store;
-
-    private string _search = string.Empty;
     private readonly HashSet<string> _selectedCategories = new();
     private readonly HashSet<string> _selectedAuthors = new();
+    private readonly Dictionary<int, string[]> _descriptions = new();
 
+    private string _search = string.Empty;
     private GameStoreGame? _installGame;
     private bool _openInstallRequested;
     private long _copiedAtTick;
-    private float _cardHeight;
-    private float _tallestCardHeight;
-    private readonly Dictionary<int, float> _naturalCardHeights = new();
+    private IReadOnlyList<GameStoreGame>? _preparedGames;
+    private IReadOnlyList<string> _categoryOptions = [];
+    private IReadOnlyList<string> _authorOptions = [];
 
-    public GameListTab(ImageService imageService, Configuration config, GameStoreService store)
+    public GameListTab(ImageService imageService, GameStoreService store)
     {
         _imageService = imageService;
-        _config = config;
         _store = store;
     }
 
@@ -58,140 +57,89 @@ public class GameListTab
 
     public void Draw()
     {
-        DrawThirdPartyWarning();
-        DrawHeader();
-        DrawStatusLine();
-        ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(4f);
-        DrawCards();
-        DrawInstallPopup();
+        PrepareGames();
+
+        UiNotice.Draw(WarningMessage, Tone.Warning);
+        DrawFilters();
+        DrawStatus();
+        DrawGames();
+        DrawInstallDialog();
     }
 
-    private void DrawThirdPartyWarning()
+    private void PrepareGames()
     {
-        var scale = ImGuiHelpers.GlobalScale;
-        var rounding = 4f * scale;
-        var pad = 10f * scale;
-        var availWidth = ImGui.GetContentRegionAvail().X;
-        var topScreen = ImGui.GetCursorScreenPos();
-        var drawList = ImGui.GetWindowDrawList();
-        drawList.ChannelsSplit(2);
-        drawList.ChannelsSetCurrent(1);
+        var games = _store.Games;
+        if (ReferenceEquals(games, _preparedGames))
+            return;
 
-        var startX = ImGui.GetCursorPosX();
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + pad);
-
-        var icon = FontAwesomeIcon.ExclamationTriangle.ToIconString();
-        float iconWidth;
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-            iconWidth = ImGui.CalcTextSize(icon).X;
-
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var headingWidth = ImGui.CalcTextSize(WarningHeading).X + (iconWidth + spacing) * 2f;
-
-        ImGui.SetCursorPosX(startX + Math.Max(pad, (availWidth - headingWidth) * 0.5f));
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-            ImGui.TextColored(WarningYellow, icon);
-        ImGui.SameLine();
-        ImGui.TextColored(WarningYellow, WarningHeading);
-        ImGui.SameLine();
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-            ImGui.TextColored(WarningYellow, icon);
-
-        ImGuiHelpers.ScaledDummy(2f);
-        using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(spacing, 1f * scale)))
-        {
-            foreach (var line in WrapLines(WarningBody, availWidth - pad * 2f))
-            {
-                ImGui.SetCursorPosX(startX + Math.Max(pad, (availWidth - ImGui.CalcTextSize(line).X) * 0.5f));
-                ImGui.TextUnformatted(line);
-            }
-        }
-
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + pad);
-
-        var bottomScreen = ImGui.GetCursorScreenPos();
-        var boxMax = new Vector2(topScreen.X + availWidth, bottomScreen.Y);
-
-        drawList.ChannelsSetCurrent(0);
-        drawList.AddRectFilled(topScreen, boxMax,
-            ImGui.GetColorU32(new Vector4(WarningYellow.X, WarningYellow.Y, WarningYellow.Z, 0.10f)), rounding);
-        drawList.ChannelsMerge();
-
-        drawList.AddRect(topScreen, boxMax,
-            ImGui.GetColorU32(new Vector4(WarningYellow.X, WarningYellow.Y, WarningYellow.Z, 0.55f)),
-            rounding, ImDrawFlags.None, 1.5f * scale);
-
-        ImGuiHelpers.ScaledDummy(6f);
+        _preparedGames = games;
+        _categoryOptions = CategoryOptions(games);
+        _authorOptions = AuthorOptions(games);
+        _descriptions.Clear();
+        foreach (var game in games)
+            _descriptions[game.Id] = SplitParagraphs(game.Description);
     }
 
-    private void DrawHeader()
+    private void DrawFilters()
     {
-        var scale = ImGuiHelpers.GlobalScale;
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var filtersWidth = FilterWidth * 2f * scale + spacing;
-        var searchWidth = Math.Max(120f * scale, ImGui.GetContentRegionAvail().X - filtersWidth - spacing);
-
-        ImGui.SetNextItemWidth(searchWidth);
-        ImGui.InputTextWithHint("##storeSearch", "Search games...", ref _search, 128);
-
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(FilterWidth * scale);
-        MultiSelectCombo.Draw("##storeCategoryFilter", "Category", CategoryOptions(), _selectedCategories);
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Filter by category");
-
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(FilterWidth * scale);
-        MultiSelectCombo.Draw("##storeAuthorFilter", "Author", AuthorOptions(), _selectedAuthors);
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Filter by author");
+        using var columns = UiColumns.Begin("filters", [2f, 1f, 1f], FilterStackWidth);
+        UiTextField.Draw("search", "Search", ref _search, SearchLength, "Search games...");
+        columns.Next();
+        UiMultiCombo.Draw("category", "Category", _categoryOptions, _selectedCategories, tooltip: "Filter by category");
+        columns.Next();
+        UiMultiCombo.Draw("author", "Author", _authorOptions, _selectedAuthors, tooltip: "Filter by author");
     }
 
-    private void DrawStatusLine()
+    private void DrawStatus()
     {
         if (_store.IsRefreshing || !_store.LastRefreshFailed)
             return;
 
         var updated = _store.LastUpdatedUtc;
-        ImGui.TextColored(WarningText, updated != null
+        var message = updated != null
             ? $"Game store unreachable. Showing games saved {FormatAgo(updated.Value)}."
-            : "Game store unreachable.");
+            : "Game store unreachable.";
+        UiNotice.Draw(message, Tone.Warning);
     }
 
-    private void DrawCards()
+    private void DrawGames()
     {
-        _tallestCardHeight = 0f;
-
-        if (_store.Games.Count == 0)
+        var games = _store.Games;
+        if (games.Count == 0)
         {
-            _cardHeight = 0f;
-            if (_store.IsRefreshing)
-                ImGui.TextDisabled("Loading games...");
-            else if (_store.LastUpdatedUtc != null && !_store.LastRefreshFailed)
-                ImGui.TextDisabled("The game store has no games listed yet.");
-            else
-                ImGui.TextDisabled("The game store is unreachable and no games have been saved yet.");
+            DrawNoGames();
             return;
         }
 
-        var filtered = _store.Games.Where(Matches).ToList();
-        if (filtered.Count == 0)
+        var hasMatch = false;
+        foreach (var game in games)
         {
-            _cardHeight = 0f;
-            ImGui.TextDisabled("No games match your search.");
+            if (!Matches(game))
+                continue;
+
+            hasMatch = true;
+            DrawGame(game);
+        }
+
+        if (!hasMatch)
+            UiEmptyState.Draw(FontAwesomeIcon.Search, "No games found", "No games match your search.");
+    }
+
+    private void DrawNoGames()
+    {
+        if (_store.IsRefreshing)
+        {
+            UiEmptyState.Draw(FontAwesomeIcon.HourglassHalf, "Loading games...", "");
             return;
         }
 
-        foreach (var game in filtered)
+        if (_store.LastUpdatedUtc != null && !_store.LastRefreshFailed)
         {
-            DrawCard(game);
-            ImGuiHelpers.ScaledDummy(6f);
+            UiEmptyState.Draw(FontAwesomeIcon.Store, "No games yet", "The game store has no games listed yet.");
+            return;
         }
 
-        _cardHeight = _tallestCardHeight;
+        UiEmptyState.Draw(FontAwesomeIcon.Store, "No games to show", "The game store is unreachable and no games have been saved yet.");
     }
 
     private bool Matches(GameStoreGame game)
@@ -213,300 +161,172 @@ public class GameListTab
             || ContainsTerm(game.DeveloperName, term);
     }
 
-    private void DrawCard(GameStoreGame game)
+    private void DrawGame(GameStoreGame game)
     {
         using var id = ImRaii.PushId(game.Id);
+        using var card = UiCard.Begin("game", CardStyle.Panel);
+        if (!card.Success)
+            return;
 
-        var scale = ImGuiHelpers.GlobalScale;
-        var rounding = 4f * scale;
-        var scaledImageSize = new Vector2(ImageSize, ImageSize) * scale;
-        var (background, accent) = GameTypeColours.ForGame(game.GameType);
-
-        var cardTopScreen = ImGui.GetCursorScreenPos();
-        var availWidth = ImGui.GetContentRegionAvail().X;
-        var drawList = ImGui.GetWindowDrawList();
-        drawList.ChannelsSplit(2);
-        drawList.ChannelsSetCurrent(1);
-
-        var footerPad = _naturalCardHeights.TryGetValue(game.Id, out var natural)
-            ? Math.Max(0f, _cardHeight - natural)
-            : 0f;
-
-        ImGuiHelpers.ScaledDummy(4f);
-
-        using (var table = ImRaii.Table("##storeCard", 2, ImGuiTableFlags.None))
+        using (var columns = UiColumns.Begin("details", [0f, 1f], 0f))
         {
-            if (table)
-            {
-                ImGui.TableSetupColumn("##img", ImGuiTableColumnFlags.WidthFixed,
-                    scaledImageSize.X + ImagePadding * 2f * scale);
-                ImGui.TableSetupColumn("##text", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableNextRow();
-
-                ImGui.TableSetColumnIndex(0);
-                ImGui.Dummy(scaledImageSize);
-
-                ImGui.TableSetColumnIndex(1);
-                DrawCardText(game, accent, footerPad);
-            }
+            DrawPicture(game.ImageUrl);
+            columns.Next();
+            DrawHeading(game);
+            DrawDescription(game);
         }
 
-        ImGuiHelpers.ScaledDummy(4f);
-
-        var cardBottomScreen = ImGui.GetCursorScreenPos();
-
-        var drawnHeight = cardBottomScreen.Y - cardTopScreen.Y;
-        _naturalCardHeights[game.Id] = drawnHeight - footerPad;
-        _tallestCardHeight = Math.Max(_tallestCardHeight, drawnHeight - footerPad);
-
-        var imageTop = cardTopScreen.Y + Math.Max(0f, (drawnHeight - scaledImageSize.Y) * 0.5f);
-        var imageMin = new Vector2(cardTopScreen.X + ImagePadding * scale, imageTop);
-        DrawCardImage(game, drawList, imageMin, scaledImageSize);
-
-        drawList.ChannelsSetCurrent(0);
-        drawList.AddRectFilled(
-            cardTopScreen,
-            new Vector2(cardTopScreen.X + availWidth, cardBottomScreen.Y),
-            ImGui.GetColorU32(background),
-            rounding);
-        drawList.ChannelsMerge();
-
-        drawList.AddRect(
-            cardTopScreen,
-            new Vector2(cardTopScreen.X + availWidth, cardBottomScreen.Y),
-            ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.55f)),
-            rounding,
-            ImDrawFlags.None,
-            1.5f * scale);
+        DrawFooter(game);
     }
 
-    private void DrawCardImage(GameStoreGame game, ImDrawListPtr drawList, Vector2 boxMin, Vector2 boxSize)
+    private void DrawPicture(string? imageUrl)
     {
-        var tex = string.IsNullOrWhiteSpace(game.ImageUrl) ? null : _imageService.GetFromUrlTrimmed(game.ImageUrl);
-        if (tex == null || tex.Width <= 0 || tex.Height <= 0)
+        var picture = string.IsNullOrWhiteSpace(imageUrl) ? null : _imageService.GetFromUrlTrimmed(imageUrl);
+        if (picture == null || picture.Width <= 0 || picture.Height <= 0)
         {
-            drawList.AddRectFilled(
-                boxMin,
-                boxMin + boxSize,
-                ImGui.GetColorU32(new Vector4(0.18f, 0.18f, 0.18f, 1f)),
-                4f * ImGuiHelpers.GlobalScale);
+            UiCircleImage.Draw(null, PictureSize);
             return;
         }
 
-        var textureRatio = tex.Width / (float)tex.Height;
-        var boxRatio = boxSize.X / boxSize.Y;
-        var drawSize = textureRatio > boxRatio
-            ? new Vector2(boxSize.X, boxSize.X / textureRatio)
-            : new Vector2(boxSize.Y * textureRatio, boxSize.Y);
+        var longestSide = MathF.Max(picture.Width, picture.Height);
+        var size = new Vector2(picture.Width, picture.Height) * (PictureSize / longestSide);
+        var box = new Vector2(PictureSize);
+        var offset = (box - size) * (0.5f * ImGuiHelpers.GlobalScale);
 
-        var drawMin = boxMin + (boxSize - drawSize) * 0.5f;
-        drawList.AddImage(tex.Handle, drawMin, drawMin + drawSize);
+        using var group = ImRaii.Group();
+        var start = ImGui.GetCursorPos();
+        ImGuiHelpers.ScaledDummy(box);
+        ImGui.SetCursorPos(start + offset);
+        UiImage.Draw(picture, size);
     }
 
-    private void DrawCardText(GameStoreGame game, Vector4 accent, float footerPad)
+    private void DrawDescription(GameStoreGame game)
     {
-        var scale = ImGuiHelpers.GlobalScale;
-        var cellRightEdge = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - 12f * scale;
+        if (!_descriptions.TryGetValue(game.Id, out var paragraphs) || paragraphs.Length == 0)
+            return;
 
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), game.Name);
-        var afterNameY = ImGui.GetCursorPosY();
+        using var list = UiList.Begin();
+        foreach (var paragraph in paragraphs)
+            UiText.Draw(paragraph);
+    }
 
-        var gameTypeX = cellRightEdge - ImGui.CalcTextSize(game.GameType).X;
-        if (gameTypeX > ImGui.GetCursorPosX())
-        {
+    private void DrawFooter(GameStoreGame game)
+    {
+        using var columns = UiColumns.Begin("footer", [1f, 0f], FooterStackWidth);
+        DrawPlayerBadge(game);
+        columns.Next();
+        DrawButtons(game);
+    }
+
+    private void DrawButtons(GameStoreGame game)
+    {
+        var hasInstall = !string.IsNullOrWhiteSpace(game.RepoUrl);
+        var hasInfo = !string.IsNullOrWhiteSpace(game.InfoUrl);
+        var hasDiscord = !string.IsNullOrWhiteSpace(game.DiscordInviteUrl);
+
+        if (hasInstall)
+            DrawInstallButton(game);
+
+        if (hasInstall && hasInfo)
             ImGui.SameLine();
-            ImGui.SetCursorPosX(gameTypeX);
-            ImGui.TextColored(accent, game.GameType);
-            ImGui.SetCursorPosY(afterNameY);
-        }
-        else
-        {
-            ImGui.TextColored(accent, game.GameType);
-        }
 
-        ImGui.TextDisabled($"by {game.Authors}");
+        if (hasInfo)
+            DrawInfoButton(game.InfoUrl!);
 
-        if (!string.IsNullOrWhiteSpace(game.Description))
-        {
-            ImGuiHelpers.ScaledDummy(2f);
-            using var wrap = ImRaii.TextWrapPos(cellRightEdge);
-            using var paragraphSpacing = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing,
-                new Vector2(ImGui.GetStyle().ItemSpacing.X, ParagraphGap * scale));
-
-            foreach (var paragraph in SplitParagraphs(game.Description))
-                ImGui.TextWrapped(paragraph);
-        }
-
-        ImGuiHelpers.ScaledDummy(4f);
-
-        if (footerPad > 0f)
-            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + footerPad);
-
-        DrawCardFooter(game, accent, cellRightEdge);
-    }
-
-    private void DrawCardFooter(GameStoreGame game, Vector4 accent, float cellRightEdge)
-    {
-        var players = PlayerCountLabel(game);
-        if (players != null)
-        {
-            DrawPlayerBadge(players, accent);
+        if (hasDiscord && (hasInstall || hasInfo))
             ImGui.SameLine();
-        }
 
-        var buttons = CardButtons(game);
-        if (buttons.Count == 0)
+        if (hasDiscord)
+            DrawDiscordButton(game.DiscordInviteUrl!);
+    }
+
+    private void DrawInstallButton(GameStoreGame game)
+    {
+        if (!UiButton.Draw("install", FontAwesomeIcon.Download, "Install", tooltip: "How to install"))
             return;
 
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var totalWidth = buttons.Sum(b => b.Icon is { } icon ? IconButtonWidth(icon) : ImGui.GetFrameHeight())
-            + spacing * (buttons.Count - 1);
-        ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), cellRightEdge - totalWidth));
-
-        for (var i = 0; i < buttons.Count; i++)
-        {
-            if (i > 0)
-                ImGui.SameLine();
-
-            if (buttons[i].Icon is { } buttonIcon)
-            {
-                if (ImGuiComponents.IconButton($"##storeLink{i}", buttonIcon))
-                    buttons[i].OnClick();
-            }
-            else
-            {
-                DrawDiscordButton($"##storeLink{i}", buttons[i].OnClick);
-            }
-
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(buttons[i].Tooltip);
-        }
+        _installGame = game;
+        _openInstallRequested = true;
     }
 
-    private List<(FontAwesomeIcon? Icon, string Tooltip, Action OnClick)> CardButtons(GameStoreGame game)
+    private void DrawDiscordButton(string inviteUrl)
     {
-        var buttons = new List<(FontAwesomeIcon?, string, Action)>();
-
-        if (!string.IsNullOrWhiteSpace(game.RepoUrl))
-            buttons.Add((FontAwesomeIcon.Download, "How to install", () =>
-            {
-                _installGame = game;
-                _openInstallRequested = true;
-            }));
-        if (!string.IsNullOrWhiteSpace(game.InfoUrl))
-            buttons.Add((FontAwesomeIcon.InfoCircle, $"More information\n{game.InfoUrl}", () => OpenBrowser.TryOpen(game.InfoUrl!)));
-        if (!string.IsNullOrWhiteSpace(game.DiscordInviteUrl))
-            buttons.Add((null, $"Join the Discord\n{game.DiscordInviteUrl}", () => OpenBrowser.TryOpen(game.DiscordInviteUrl!)));
-
-        return buttons;
+        var logo = _imageService.GetBundledTexture(DiscordLogo);
+        if (UiButton.Draw("discord", logo, "Discord", Variant.Secondary, tooltip: $"Join the Discord\n{inviteUrl}"))
+            OpenBrowser.TryOpen(inviteUrl);
     }
 
-    private void DrawDiscordButton(string id, Action onClick)
+    private void DrawInstallDialog()
     {
-        var tex = _imageService.GetBundled("Icons/discordlogo.png");
-        if (tex == null)
-        {
-            if (ImGuiComponents.IconButton(id, FontAwesomeIcon.Comments))
-                onClick();
-            return;
-        }
-
-        var size = new Vector2(ImGui.GetFrameHeight());
-        var pos = ImGui.GetCursorScreenPos();
-        if (ImGui.InvisibleButton(id, size))
-            onClick();
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-
-        var alpha = ImGui.IsItemHovered() ? 1f : 0.85f;
-        ImGui.GetWindowDrawList().AddImage(
-            tex.Handle,
-            pos,
-            pos + size,
-            Vector2.Zero,
-            Vector2.One,
-            ImGui.GetColorU32(new Vector4(1f, 1f, 1f, alpha)));
-    }
-
-    private void DrawInstallPopup()
-    {
-        if (_openInstallRequested)
-        {
-            ImGui.OpenPopup($"Install {_installGame!.Name}###storeInstallPopup");
-            _openInstallRequested = false;
-        }
-
         if (_installGame == null)
             return;
 
-        var scale = ImGuiHelpers.GlobalScale;
-        var open = true;
-        using var modal = ImRaii.PopupModal($"Install {_installGame.Name}###storeInstallPopup", ref open,
-            ImGuiWindowFlags.NoResize | ImGuiWindowFlags.AlwaysAutoResize);
-        if (!modal)
+        if (_openInstallRequested)
         {
-            if (!open)
-                _installGame = null;
+            UiDialog.Open(InstallDialogId);
+            _openInstallRequested = false;
+        }
+
+        using var dialog = UiDialog.Begin(InstallDialogId, $"Install {_installGame.Name}", closeLabel: "Close");
+        if (!dialog.Success)
+        {
+            _installGame = null;
             return;
         }
 
-        var game = _installGame;
-        var wrapWidth = 460f * scale;
-
-        ImGui.PushTextWrapPos(wrapWidth);
-        ImGui.TextWrapped("1. Type /xlsettings in the in-game chat.");
-        ImGui.TextWrapped("2. Navigate to the Experimental tab.");
-        ImGui.TextWrapped("3. Paste the following link into the Custom Plugin Repositories section:");
-        ImGui.PopTextWrapPos();
-
-        ImGuiHelpers.ScaledDummy(2f);
-        ImGui.TextColored(ThemeColours.AccentText(_config.SecondaryColour), game.RepoUrl);
-        ImGui.SameLine();
-
-        var copied = Environment.TickCount64 - _copiedAtTick < 2000;
-        if (UIHelper.IconTextButton(copied ? FontAwesomeIcon.Check : FontAwesomeIcon.Copy, copied ? "Copied" : "Copy Link", "##copyRepo"))
-        {
-            ImGui.SetClipboardText(game.RepoUrl);
-            _copiedAtTick = Environment.TickCount64;
-        }
-
-        ImGuiHelpers.ScaledDummy(2f);
-        ImGui.PushTextWrapPos(wrapWidth);
-        ImGui.TextWrapped("4. Click the + button, ensure the repository is Enabled, and click Save and Close.");
-        ImGui.TextWrapped($"5. Type /xlplugins, search for \"{game.Name}\", and click Install.");
-        ImGui.PopTextWrapPos();
-
-        ImGuiHelpers.ScaledDummy(6f);
-        ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(2f);
-
-        var closeWidth = 120f * scale;
-        ImGui.SetCursorPosX((ImGui.GetWindowWidth() - closeWidth) * 0.5f);
-        if (ImGui.Button("Close", new Vector2(closeWidth, 0f)))
-        {
-            _installGame = null;
-            ImGui.CloseCurrentPopup();
-        }
+        UiNumberedStep.Draw(1, "Type /xlsettings in the in-game chat.");
+        UiNumberedStep.Draw(2, "Navigate to the Experimental tab.");
+        UiNumberedStep.Draw(3, "Paste the following link into the Custom Plugin Repositories section:");
+        DrawRepositoryLink(_installGame.RepoUrl!);
+        UiNumberedStep.Draw(4, "Click the + button, ensure the repository is Enabled, and click Save and Close.");
+        UiNumberedStep.Draw(5, $"Type /xlplugins, search for \"{_installGame.Name}\", and click Install.");
     }
 
-    private static void DrawPlayerBadge(string text, Vector4 accent)
+    private void DrawRepositoryLink(string url)
     {
-        var scale = ImGuiHelpers.GlobalScale;
-        var textSize = ImGui.CalcTextSize(text);
-        var size = new Vector2(textSize.X + 16f * scale, ImGui.GetFrameHeight());
-        var pos = ImGui.GetCursorScreenPos();
-        var rounding = size.Y * 0.5f;
-        var drawList = ImGui.GetWindowDrawList();
+        using var columns = UiColumns.Begin("repositoryLink", [1f, 0f], 0f);
+        UiNotice.Draw(url, Tone.Accent);
 
-        drawList.AddRectFilled(pos, pos + size,
-            ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.18f)), rounding);
-        drawList.AddRect(pos, pos + size,
-            ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.55f)), rounding, ImDrawFlags.None, 1f * scale);
-        drawList.AddText(pos + new Vector2(8f * scale, (size.Y - textSize.Y) * 0.5f),
-            ImGui.GetColorU32(new Vector4(accent.X, accent.Y, accent.Z, 0.95f)), text);
+        columns.Next();
+        var isCopied = Environment.TickCount64 - _copiedAtTick < CopiedMilliseconds;
+        var icon = isCopied ? FontAwesomeIcon.Check : FontAwesomeIcon.Copy;
+        var label = isCopied ? "Copied" : "Copy Link";
+        var width = UiButton.MeasureWidth(FontAwesomeIcon.Copy, "Copy Link", ButtonSize.Normal);
+        if (!UiButton.Draw("copy", icon, label, minimumWidth: width))
+            return;
 
-        ImGui.Dummy(size);
+        ImGui.SetClipboardText(url);
+        _copiedAtTick = Environment.TickCount64;
+    }
+
+    private static void DrawHeading(GameStoreGame game)
+    {
+        using var columns = UiColumns.Begin("heading", [1f, 0f], 0f);
+        using (UiList.Begin())
+        {
+            UiText.DrawFitted(game.Name, Tone.Accent, TextSize.Heading);
+            UiText.Draw($"by {game.Authors}", Tone.Muted, TextSize.Small);
+        }
+
+        columns.Next();
+        if (!string.IsNullOrWhiteSpace(game.GameType))
+            GamePill.Draw(game.GameType);
+    }
+
+    private static void DrawPlayerBadge(GameStoreGame game)
+    {
+        var label = PlayerCountLabel(game);
+        if (label == null)
+            return;
+
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (BadgeDrop * ImGuiHelpers.GlobalScale));
+        UiBadge.Count(label);
+    }
+
+    private static void DrawInfoButton(string url)
+    {
+        if (UiButton.Draw("info", FontAwesomeIcon.InfoCircle, "Info", Variant.Secondary, tooltip: $"More information\n{url}"))
+            OpenBrowser.TryOpen(url);
     }
 
     private static string? PlayerCountLabel(GameStoreGame game)
@@ -518,59 +338,34 @@ public class GameListTab
         return null;
     }
 
-    private IReadOnlyList<string> CategoryOptions() =>
-        _store.Games
+    private static IReadOnlyList<string> CategoryOptions(IReadOnlyList<GameStoreGame> games) =>
+        games
             .Select(g => g.GameType)
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    private IReadOnlyList<string> AuthorOptions() =>
-        _store.Games
+    private static IReadOnlyList<string> AuthorOptions(IReadOnlyList<GameStoreGame> games) =>
+        games
             .SelectMany(g => SplitAuthors(g.Authors))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(a => a, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    private static IEnumerable<string> WrapLines(string text, float maxWidth)
+    private static string[] SplitParagraphs(string? description)
     {
-        var line = string.Empty;
-        foreach (var word in text.Split(' '))
-        {
-            var candidate = line.Length == 0 ? word : line + " " + word;
-            if (line.Length > 0 && ImGui.CalcTextSize(candidate).X > maxWidth)
-            {
-                yield return line;
-                line = word;
-            }
-            else
-            {
-                line = candidate;
-            }
-        }
+        if (string.IsNullOrWhiteSpace(description))
+            return [];
 
-        if (line.Length > 0)
-            yield return line;
+        return description.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
-    private static IEnumerable<string> SplitParagraphs(string description) =>
-        description.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-    private static IEnumerable<string> SplitAuthors(string authors) =>
+    private static string[] SplitAuthors(string authors) =>
         authors.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static bool ContainsTerm(string? text, string term) =>
         !string.IsNullOrEmpty(text) && text.Contains(term, StringComparison.OrdinalIgnoreCase);
-
-    private static float IconButtonWidth(FontAwesomeIcon icon)
-    {
-        float iconWidth;
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-            iconWidth = ImGui.CalcTextSize(icon.ToIconString()).X;
-
-        return iconWidth + ImGui.GetStyle().FramePadding.X * 2f;
-    }
 
     private static string FormatAgo(DateTime utc)
     {

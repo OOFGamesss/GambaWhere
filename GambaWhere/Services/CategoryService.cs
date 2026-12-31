@@ -10,7 +10,6 @@ using GambaWhere.Models;
 
 namespace GambaWhere.Services;
 
-/// <summary>Fetches game types on plugin load and Host Gamba tab selection, caching the last good result for offline use.</summary>
 public sealed class CategoryService : IDisposable
 {
     private readonly GambaWhereClient _client;
@@ -20,7 +19,6 @@ public sealed class CategoryService : IDisposable
     private readonly CancellationTokenSource _cts = new();
 
     private volatile bool _isRefreshing;
-    private volatile bool _lastRefreshFailed;
 
     public CategoryService(GambaWhereClient client, Configuration config, IFramework framework, IPluginLog log)
     {
@@ -32,14 +30,6 @@ public sealed class CategoryService : IDisposable
         ApplyCachedOrFallback();
         RequestRefresh();
     }
-
-    public IReadOnlyList<GameCategory> Categories => GameCategories.All;
-
-    public bool IsRefreshing => _isRefreshing;
-
-    public bool LastRefreshFailed => _lastRefreshFailed;
-
-    public DateTime? LastUpdatedUtc => _config.CategoriesUpdatedAt;
 
     public void RequestRefresh()
     {
@@ -58,10 +48,7 @@ public sealed class CategoryService : IDisposable
                     return;
 
                 if (results == null || results.Length == 0)
-                {
-                    _lastRefreshFailed = true;
                     return;
-                }
 
                 await _framework.RunOnFrameworkThread(() =>
                 {
@@ -73,7 +60,6 @@ public sealed class CategoryService : IDisposable
                     _config.EnsureDefaultPresets();
                     _config.Save();
                 });
-                _lastRefreshFailed = false;
                 _log.Debug("GET /games/types -> {Count} game types.", results.Length);
             }
             catch (OperationCanceledException)
@@ -81,7 +67,6 @@ public sealed class CategoryService : IDisposable
             }
             catch (Exception ex)
             {
-                _lastRefreshFailed = true;
                 _log.Warning(ex, "Game types refresh failed.");
             }
             finally

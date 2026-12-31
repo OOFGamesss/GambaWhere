@@ -4,7 +4,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 
-// GambaWhere IPC v2 - rules template.
+// GambaWhere IPC - rules template.
 //
 // Drop this file into your plugin, change the namespace, fill in the TODOs, construct it once during
 // plugin start up and dispose it on unload. It pushes your live game settings to GambaWhere every 30
@@ -43,11 +43,6 @@ public sealed class GambaWhereRules : IDisposable
 
         _framework.Update += OnFrameworkUpdate;
         _nextPushUtc = DateTime.UtcNow;
-    }
-
-    public void Dispose()
-    {
-        _framework.Update -= OnFrameworkUpdate;
     }
 
     private void OnFrameworkUpdate(IFramework framework)
@@ -94,6 +89,11 @@ public sealed class GambaWhereRules : IDisposable
         payload.Rules.Add(new GambaWhereRuleEntry { Label = "Allow Rebuys", Value = true });
 
         return payload;
+    }
+
+    public void Dispose()
+    {
+        _framework.Update -= OnFrameworkUpdate;
     }
 }
 

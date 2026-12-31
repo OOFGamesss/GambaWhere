@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Game store API models: an approved game listing returned by GET /games.</summary>
 public class GameStoreGame
 {
     [JsonPropertyName("id")]

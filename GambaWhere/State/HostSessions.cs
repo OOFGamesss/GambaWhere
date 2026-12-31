@@ -4,19 +4,12 @@ using System.Linq;
 
 namespace GambaWhere.State;
 
-/// <summary>The character's concurrent hosting sessions, capped at MaxConcurrent.</summary>
 public class HostSessions
 {
     public const int MaxConcurrent = 5;
 
     private readonly List<SessionState> _sessions = new();
     private readonly object _gate = new();
-
-    public IReadOnlyList<SessionState> Snapshot()
-    {
-        lock (_gate)
-            return _sessions.ToArray();
-    }
 
     public int Count
     {
@@ -30,6 +23,12 @@ public class HostSessions
     public bool AnyActive => Count > 0;
 
     public bool AtCapacity => Count >= MaxConcurrent;
+
+    public IReadOnlyList<SessionState> Snapshot()
+    {
+        lock (_gate)
+            return _sessions.ToArray();
+    }
 
     public SessionState? Find(string eventId)
     {

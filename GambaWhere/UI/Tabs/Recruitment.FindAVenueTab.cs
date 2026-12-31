@@ -6,7 +6,6 @@ using GambaWhere.Services;
 
 namespace GambaWhere.UI.Tabs;
 
-/// <summary>The "Find a Venue" recruitment tab (venues seeking hosts), backed by the shared RecruitmentTab engine.</summary>
 public sealed class FindAVenueTab : IDisposable
 {
     private readonly RecruitmentTab _board;

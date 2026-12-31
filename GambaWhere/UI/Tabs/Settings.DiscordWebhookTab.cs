@@ -4,52 +4,55 @@ using System.Numerics;
 using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
+using Dalamud.Interface.ImGuiFileDialog;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Plugin.Services;
 using GambaWhere.Config;
 using GambaWhere.Discord;
 using GambaWhere.Services;
-using GambaWhere.Utility;
-using System.IO;
-using Dalamud.Interface.ImGuiFileDialog;
+using GambaWhere.UI.Components;
+using PluginUI.Components;
+using PluginUI.Fonts;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-/// <summary>Settings tab for configuring Discord webhook URLs, custom banners, and viewing an embed preview.</summary>
 public sealed class DiscordWebhookTab
 {
     private const int UrlBufferLength = 1536;
-
-    private static readonly Vector4 VenueServiceTextColour = new(0.86f, 0.82f, 0.76f, 1f);
+    private const int PathBufferLength = 1024;
+    private const float BannerPreviewWidth = 320f;
 
     private const string VenueServiceMessage =
         "OOF Games offers this as a venue service where it can be branded as your own gamba tracker "
             + "with filters on only allowing certain gamba hosts names and venue names.\n"
             + "Contact me on Discord for more information.";
 
-    private const float DiscordLogoMaxWidth = 98f;
+    private const string EnableTooltip =
+        "New rows start disabled: paste the webhook URL, then enable when ready. "
+            + "Enable must stay on for this URL to receive idle and session embeds.";
 
-    private const int PathBufferLength = 1024;
+    private const string RetryTooltip =
+        "Delivery failed recently: turn Enable off and on again to retry the webhook (PATCH, or POST "
+            + "if the Discord message was removed). Tick Enable whenever you want this URL to receive idle "
+            + "and session embeds.";
 
     private readonly Configuration _config;
     private readonly WebhookService _discordWebhook;
     private readonly ImageService _imageService;
     private readonly IPluginLog _log;
-
     private readonly List<string> _lastCommittedUrls = new();
     private readonly List<string> _urlDrafts = new();
+    private readonly FileDialogManager _fileDialog = new();
+    private readonly Dictionary<string, string> _pendingBrowse = new();
 
     private int? _pendingRowRemovalIndex;
-
     private string _idlePathDraft = string.Empty;
     private string _activePathDraft = string.Empty;
     private string? _idleApplyError;
     private string? _activeApplyError;
-
-    private readonly FileDialogManager _fileDialog = new();
-    private readonly Dictionary<string, string> _pendingBrowse = new();
 
     public DiscordWebhookTab(
         Configuration config,
@@ -65,27 +68,40 @@ public sealed class DiscordWebhookTab
 
     public void Draw()
     {
-        _fileDialog.Draw();
-
+        DrawFileDialog();
         EnsureDiscordRowsPresent();
         FlushPendingRowRemoval();
 
-        DrawDiscordHeader();
-        DrawSetupGuide();
-
         if (WebhookService.TabShouldWarn(_config))
         {
-            using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 0.45f, 0.42f, 1f)))
-            {
-                ImGui.TextWrapped(
-                    "One or more webhooks failed to deliver. The row stays highlighted in red until a send succeeds "
-                        + "again. Turn Enable off then on on that row to retry (PATCH, then POST if the message no longer exists). "
-                        + "Check that the webhook URL still works in Discord.");
-            }
-
-            ImGui.Spacing();
+            UiNotice.Draw(
+                "One or more webhooks failed to deliver. The row stays marked as failed until a send succeeds "
+                    + "again. Turn Enable off then on on that row to retry (PATCH, then POST if the message no longer exists). "
+                    + "Check that the webhook URL still works in Discord.",
+                Tone.Error);
         }
 
+        using (var columns = UiColumns.Begin("introduction", [1f, 1f]))
+        {
+            DrawSetupGuide();
+            columns.Next();
+            DiscordPreview.Draw(_imageService, true);
+        }
+
+        DrawWebhooks();
+        DrawCustomBanners();
+        UiNotice.Draw(VenueServiceMessage);
+    }
+
+    private void DrawFileDialog()
+    {
+        using var colours = ImRaii.DefaultColors();
+        using var style = ImRaii.DefaultStyle();
+        _fileDialog.Draw();
+    }
+
+    private void DrawWebhooks()
+    {
         DiscordWebhookEntry[] snapshot;
         lock (_config)
         {
@@ -93,127 +109,194 @@ public sealed class DiscordWebhookTab
             snapshot = [.. _config.DiscordWebhooks];
         }
 
-        DrawSectionHeader("Webhook API URLs");
+        using var card = UiCard.Begin("webhooks", CardStyle.Panel, "Webhook API URLs");
+        if (!card.Success)
+            return;
 
-        var rowCount = snapshot.Length;
         for (var i = 0; i < snapshot.Length; i++)
-            DrawWebhookRow(snapshot[i], i, rowCount);
-
-        DrawCustomBanners();
-        DrawVenueServiceInformation();
-        DrawWebhookEmbedPreview();
+            DrawWebhookRow(snapshot[i], i, snapshot.Length);
     }
 
-    private void DrawDiscordHeader()
+    private void DrawWebhookRow(DiscordWebhookEntry entry, int index, int rowCount)
     {
-        ImGuiHelpers.ScaledDummy(10f);
+        using var id = ImRaii.PushId(index);
 
-        var scale = ImGuiHelpers.GlobalScale;
-        var maxW = DiscordLogoMaxWidth * scale;
+        if (index > 0)
+            UiDivider.Draw();
 
-        Vector2 drawSize;
-        var tex = _imageService.GetBundled("Icons/discordlogo.png");
-        if (tex != null && tex.Width > 0 && tex.Height > 0)
+        using (var columns = UiColumns.Begin("row", [1f, 0f], 0f))
         {
-            var ratio = tex.Height / (float)tex.Width;
-            drawSize = new Vector2(maxW, maxW * ratio);
+            DrawUrlField(entry, index);
+            columns.NextBelowLabel();
+            DrawRowButtons(index, rowCount);
         }
-        else
-            drawSize = new Vector2(maxW, 48f * scale);
 
-        CentreForWidth(drawSize.X);
-        if (tex != null)
-            ImGui.Image(tex.Handle, drawSize);
-        else
-            ImGui.Dummy(drawSize);
+        DrawEnabled(entry, index);
+        if (!entry.PostFailed)
+            return;
 
-        ImGuiHelpers.ScaledDummy(10f);
+        ImGui.SameLine();
+        UiBadge.Status("Delivery failed", Tone.Error);
     }
 
-    private void DrawSectionHeader(string label)
+    private void DrawUrlField(DiscordWebhookEntry entry, int index)
     {
-        using (ImRaii.PushColor(ImGuiCol.Text, _config.SecondaryColour))
-            ImGui.TextUnformatted(label);
+        var url = _urlDrafts[index];
+        UiTextField.Draw("url", "Webhook URL", ref url, UrlBufferLength);
 
-        ImGuiHelpers.ScaledDummy(2f);
-        using (ImRaii.PushColor(ImGuiCol.Separator, ThemeColours.SectionSeparator(_config.PrimaryColour)))
-            ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(6f);
+        _urlDrafts[index] = url;
+        EvaluateUrlCommitted(entry, index);
     }
 
-    private void DrawSetupGuide()
+    private void DrawEnabled(DiscordWebhookEntry entry, int index)
     {
-        DrawSectionHeader("Webhook setup");
-
-        GuideBullet("In Discord, open the settings (gear icon) for the channel where your host card should appear.");
-
-        GuideBullet("Go to Integrations → Webhooks. Create or select a webhook, then copy its URL.");
-
-        GuideBullet("Paste the URL below. Tick 'Enable' when ready so the plugin can manage the message.");
-
-        GuideBullet("Use the + button to add webhooks and the bin to remove them. One row must always remain.");
-
-        GuideBullet("The embed updates during your session and reverts to 'No gamba available' when stopped.");
-
-        ImGuiHelpers.ScaledDummy(8f);
+        var isEnabled = entry.Enabled;
+        var tooltip = entry.PostFailed ? RetryTooltip : EnableTooltip;
+        if (UiCheckbox.Draw("enabled", "Enable", ref isEnabled, tooltip))
+            ToggleEnabled(entry, isEnabled, index);
     }
 
-    private void GuideBullet(string text)
+    private void DrawRowButtons(int index, int rowCount)
     {
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f)))
-        {
-            ImGui.Bullet();
-            ImGui.SameLine();
-            ImGui.TextWrapped(text);
-        }
-        ImGuiHelpers.ScaledDummy(2f);
+        if (UiIconButton.Draw("add", FontAwesomeIcon.Plus, "Add a webhook row below this one."))
+            InsertBlankBelow(index);
+
+        ImGui.SameLine();
+
+        var canRemove = rowCount > 1;
+        var tooltip = canRemove ? "Remove this webhook row." : "At least one webhook URL row must remain.";
+        using var disabled = ImRaii.Disabled(!canRemove);
+        if (UiIconButton.Draw("remove", FontAwesomeIcon.TrashAlt, tooltip, Variant.Danger))
+            _pendingRowRemovalIndex = index;
     }
 
     private void DrawCustomBanners()
     {
-        ImGuiHelpers.ScaledDummy(8f);
-        DrawSectionHeader("Custom Banners");
+        using var card = UiCard.Begin("banners", CardStyle.Panel, "Custom Banners");
+        if (!card.Success)
+            return;
 
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f)))
-        {
-            ImGui.TextWrapped(
-                "Replace the default banners in Discord embeds with your own images. "
-                    + "Click the folder button to browse your PC, or paste a full file path and press Enter or click away. "
-                    + "Supported formats: PNG, JPG, WebP.");
-        }
+        UiText.Draw(
+            "Replace the default banners in Discord embeds with your own images. "
+                + "Click the folder button to browse your PC, or paste a full file path and press Enter or click away. "
+                + "Supported formats: PNG, JPG, WebP.");
 
-        ImGuiHelpers.ScaledDummy(6f);
-
+        using var columns = UiColumns.Begin("slots", [1f, 1f]);
         DrawBannerSlot(
             "No Gamba Available Banner",
             "idle",
             ref _idlePathDraft,
             ref _idleApplyError,
-            () => _config.CustomIdleBannerFileName,
-            fileName =>
-            {
-                _config.CustomIdleBannerFileName = fileName;
-                _config.Save();
-            });
+            _config.CustomIdleBannerFileName,
+            SetIdleBanner);
 
-        ImGuiHelpers.ScaledDummy(4f);
-
+        columns.Next();
         DrawBannerSlot(
             "Active Session Banner",
             "active",
             ref _activePathDraft,
             ref _activeApplyError,
-            () => _config.CustomActiveBannerFileName,
-            fileName =>
-            {
-                _config.CustomActiveBannerFileName = fileName;
-                _config.Save();
-            });
-
-        ImGuiHelpers.ScaledDummy(8f);
+            _config.CustomActiveBannerFileName,
+            SetActiveBanner);
     }
 
-    private string? TryApplyBanner(string sourcePath, string slotName, Func<string?> getFileName, Action<string?> setFileName)
+    private void SetIdleBanner(string? fileName)
+    {
+        _config.CustomIdleBannerFileName = fileName;
+        _config.Save();
+    }
+
+    private void SetActiveBanner(string? fileName)
+    {
+        _config.CustomActiveBannerFileName = fileName;
+        _config.Save();
+    }
+
+    private void DrawBannerSlot(
+        string label,
+        string slotName,
+        ref string pathDraft,
+        ref string? applyError,
+        string? customFileName,
+        Action<string?> setFileName)
+    {
+        using var id = ImRaii.PushId(slotName);
+
+        if (_pendingBrowse.Remove(slotName, out var pendingPath))
+        {
+            applyError = TryApplyBanner(pendingPath, slotName, setFileName);
+            pathDraft = string.Empty;
+        }
+
+        var hasCustom = !string.IsNullOrWhiteSpace(customFileName);
+        using (var columns = UiColumns.Begin("path", [1f, 0f], 0f))
+        {
+            UiTextField.Draw("value", label, ref pathDraft, PathBufferLength, "Path to an image on your PC");
+            if (ImGui.IsItemDeactivatedAfterEdit() && !string.IsNullOrWhiteSpace(pathDraft))
+            {
+                applyError = TryApplyBanner(pathDraft, slotName, setFileName);
+                if (applyError == null)
+                    pathDraft = string.Empty;
+            }
+
+            columns.NextBelowLabel();
+            if (UiIconButton.Draw("browse", FontAwesomeIcon.FolderOpen, "Browse for an image file on your PC."))
+                OpenBannerDialog(label, slotName);
+
+            if (hasCustom && DrawClearBanner())
+            {
+                _imageService.DeleteBanner(customFileName);
+                _imageService.ReloadImages();
+                setFileName(null);
+                applyError = null;
+            }
+        }
+
+        if (applyError != null)
+            UiText.Draw(applyError, Tone.Error, TextSize.Small);
+
+        if (hasCustom)
+            DrawBannerPreview(customFileName!);
+    }
+
+    private void OpenBannerDialog(string label, string slotName)
+    {
+        _fileDialog.OpenFileDialog(
+            $"Select {label}",
+            "Image Files{.png,.jpg,.jpeg,.webp}",
+            (success, paths) =>
+            {
+                if (success && paths.Count > 0)
+                    _pendingBrowse[slotName] = paths[0];
+            },
+            1);
+    }
+
+    private void DrawBannerPreview(string fileName)
+    {
+        UiText.Draw($"Custom: {fileName}", Tone.Success, TextSize.Small);
+
+        var path = _imageService.GetBannerPath(fileName);
+        if (path == null)
+            return;
+
+        var picture = _imageService.GetFromPath(path);
+        if (picture == null)
+        {
+            UiText.Draw("Preview loading...", Tone.Muted, TextSize.Small);
+            return;
+        }
+
+        if (picture.Width <= 0 || picture.Height <= 0)
+            return;
+
+        var available = ImGui.GetContentRegionAvail().X / ImGuiHelpers.GlobalScale;
+        var width = MathF.Min(available, BannerPreviewWidth);
+        var height = width * picture.Height / picture.Width;
+        UiImage.Draw(picture, new Vector2(width, height));
+    }
+
+    private string? TryApplyBanner(string sourcePath, string slotName, Action<string?> setFileName)
     {
         var trimmed = sourcePath.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -226,183 +309,6 @@ public sealed class DiscordWebhookTab
         _imageService.ReloadImages();
         setFileName(saved);
         return null;
-    }
-
-    private void DrawBannerSlot(
-        string label,
-        string slotName,
-        ref string pathDraft,
-        ref string? applyError,
-        Func<string?> getFileName,
-        Action<string?> setFileName)
-    {
-        using var id = ImRaii.PushId(slotName);
-
-        if (_pendingBrowse.TryGetValue(slotName, out var pendingPath))
-        {
-            _pendingBrowse.Remove(slotName);
-            applyError = TryApplyBanner(pendingPath, slotName, getFileName, setFileName);
-            pathDraft = string.Empty;
-        }
-
-        using (ImRaii.PushColor(ImGuiCol.Text, _config.SecondaryColour))
-            ImGui.TextUnformatted(label);
-
-        ImGuiHelpers.ScaledDummy(2f);
-
-        var customFileName = getFileName();
-        var hasCustom = !string.IsNullOrWhiteSpace(customFileName);
-
-        if (hasCustom)
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(0.35f, 0.85f, 0.45f, 1f)))
-                ImGui.TextUnformatted($"Custom: {customFileName}");
-        }
-
-        var scale = ImGuiHelpers.GlobalScale;
-        var btnW = 26f * scale;
-        var spacing = ImGui.GetStyle().ItemInnerSpacing.X;
-        var clearBtnW = hasCustom ? btnW + spacing : 0f;
-        var inputW = Math.Max(ImGui.GetContentRegionAvail().X - btnW - clearBtnW - spacing * 2f, 120f);
-
-        ImGui.SetNextItemWidth(inputW);
-        ImGui.InputText("##path", ref pathDraft, PathBufferLength);
-
-        if (ImGui.IsItemDeactivatedAfterEdit() && !string.IsNullOrWhiteSpace(pathDraft))
-        {
-            var error = TryApplyBanner(pathDraft, slotName, getFileName, setFileName);
-            if (error == null)
-            {
-                pathDraft = string.Empty;
-                applyError = null;
-            }
-            else
-            {
-                applyError = error;
-            }
-        }
-
-        ImGui.SameLine(0f, spacing);
-
-        if (ImGuiComponents.IconButton("##browse", FontAwesomeIcon.FolderOpen))
-        {
-            _fileDialog.OpenFileDialog(
-                $"Select {label}",
-                "Image Files{.png,.jpg,.jpeg,.webp}",
-                (success, paths) =>
-                {
-                    if (success && paths.Count > 0)
-                        _pendingBrowse[slotName] = paths[0];
-                },
-                1);
-        }
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Browse for an image file on your PC.");
-
-        if (hasCustom)
-        {
-            ImGui.SameLine(0f, spacing);
-
-            if (ImGuiComponents.IconButton("##clear", FontAwesomeIcon.TrashAlt))
-            {
-                _imageService.DeleteBanner(customFileName);
-                _imageService.ReloadImages();
-                setFileName(null);
-                applyError = null;
-            }
-
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Remove custom banner and revert to default.");
-        }
-
-        if (applyError != null)
-        {
-            ImGuiHelpers.ScaledDummy(2f);
-            using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 0.45f, 0.42f, 1f)))
-                ImGui.TextWrapped(applyError);
-        }
-
-        var previewPath = hasCustom
-            ? _imageService.GetBannerPath(customFileName)
-            : null;
-
-        if (previewPath != null)
-        {
-            var tex = _imageService.GetFromPath(previewPath);
-            if (tex != null && tex.Width > 0 && tex.Height > 0)
-            {
-                ImGuiHelpers.ScaledDummy(4f);
-                var availW = ImGui.GetContentRegionAvail().X;
-                var maxW = Math.Min(availW - scale * 8f, 320f * scale);
-                var drawH = maxW * tex.Height / tex.Width;
-                ImGui.Image(tex.Handle, new Vector2(maxW, drawH));
-            }
-            else if (tex == null)
-            {
-                ImGuiHelpers.ScaledDummy(2f);
-                using (ImRaii.PushColor(ImGuiCol.Text, ThemeColours.AccentTextMuted(_config.SecondaryColour)))
-                    ImGui.TextUnformatted("Preview loading...");
-            }
-        }
-
-        ImGuiHelpers.ScaledDummy(4f);
-    }
-
-    private void DrawVenueServiceInformation()
-    {
-        ImGuiHelpers.ScaledDummy(10f);
-
-        var scale = ImGuiHelpers.GlobalScale;
-        var avail = ImGui.GetContentRegionAvail().X;
-        var drawWrap = Math.Max(avail - scale * 16f, 32f);
-
-        var textSize = ImGui.CalcTextSize(VenueServiceMessage, false, drawWrap);
-        var centreGap = Math.Max(0f, (avail - textSize.X) * 0.5f);
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + centreGap);
-
-        using (ImRaii.PushColor(ImGuiCol.Text, VenueServiceTextColour))
-        {
-            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + drawWrap);
-            ImGui.TextUnformatted(VenueServiceMessage);
-            ImGui.PopTextWrapPos();
-        }
-
-        ImGuiHelpers.ScaledDummy(6f);
-    }
-
-    private void DrawWebhookEmbedPreview()
-    {
-        ImGuiHelpers.ScaledDummy(8f);
-
-        DrawSectionHeader("Discord preview example");
-
-        var scale = ImGuiHelpers.GlobalScale;
-        var tex = _imageService.GetBundled("Screenshots/discordwebhookexamplev2.png");
-        var innerW = ImGui.GetContentRegionAvail().X;
-
-        if (tex != null && tex.Width > 0 && tex.Height > 0 && innerW > 1f)
-        {
-            var maxW = scale * 480f;
-            var w = Math.Min(innerW - scale * 8f, maxW);
-            var h = w * tex.Height / tex.Width;
-
-            CentreForWidth(w);
-            ImGui.Image(tex.Handle, new Vector2(w, h));
-            ImGuiHelpers.ScaledDummy(8f);
-        }
-        else
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, ThemeColours.AccentTextMuted(_config.SecondaryColour)))
-            {
-                ImGui.TextWrapped(tex == null
-                    ? "Preview image is still loading; switch away and back if it does not appear."
-                    : "Preview image has no usable size.");
-            }
-            ImGuiHelpers.ScaledDummy(8f);
-        }
-
-        ImGuiHelpers.ScaledDummy(6f);
     }
 
     private void FlushPendingRowRemoval()
@@ -450,76 +356,6 @@ public sealed class DiscordWebhookTab
             _lastCommittedUrls.RemoveAt(_lastCommittedUrls.Count - 1);
             _urlDrafts.RemoveAt(_urlDrafts.Count - 1);
         }
-    }
-
-    private void DrawWebhookRow(DiscordWebhookEntry entry, int index, int rowCount)
-    {
-        using var id = ImRaii.PushId(index);
-        using var group = ImRaii.Group();
-
-        var enabledFlag = entry.Enabled;
-
-        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1f, 0.32f, 0.34f, 1f), entry.PostFailed))
-        {
-            if (ImGui.Checkbox("##DiscordEnabled", ref enabledFlag))
-                ToggleEnabled(entry, enabledFlag, index);
-
-            if (ImGui.IsItemHovered())
-            {
-                var tip = entry.PostFailed
-                    ? "Delivery failed recently: turn Enable off and on again to retry the webhook (PATCH, or POST "
-                        + "if the Discord message was removed). Tick Enable whenever you want this URL to receive idle "
-                        + "and session embeds."
-                    : "New rows start disabled: paste the webhook URL, then enable when ready. "
-                        + "Enable must stay on for this URL to receive idle and session embeds.";
-                ImGui.SetTooltip(tip);
-            }
-        }
-
-        ImGui.SameLine();
-
-        var btn = 26f * ImGuiHelpers.GlobalScale;
-        var iconsW = btn * 2f + ImGui.GetStyle().ItemSpacing.X;
-
-        var controlWidth =
-            Math.Max(ImGui.GetContentRegionAvail().X - iconsW, 120f);
-
-        ImGui.SetNextItemWidth(controlWidth);
-
-        using (ImRaii.PushColor(ImGuiCol.FrameBg, new Vector4(0.48f, 0.06f, 0.06f, 1f), entry.PostFailed))
-        {
-            var mutableUrl = _urlDrafts[index];
-            ImGui.InputText("##DiscordUrl", ref mutableUrl, UrlBufferLength);
-
-            _urlDrafts[index] = mutableUrl;
-            EvaluateUrlCommitted(entry, index);
-        }
-
-        ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
-
-        if (ImGuiComponents.IconButton("##DiscordAddRow", FontAwesomeIcon.Plus))
-            InsertBlankBelow(index);
-
-        ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
-
-        var canRemove = rowCount > 1;
-        using (ImRaii.Disabled(!canRemove))
-        {
-            if (ImGuiComponents.IconButton("##DiscordRemoveRow", FontAwesomeIcon.TrashAlt))
-                _pendingRowRemovalIndex = index;
-        }
-
-        if (!canRemove)
-        {
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip("At least one webhook URL row must remain.");
-        }
-        else if (ImGui.IsItemHovered())
-        {
-            ImGui.SetTooltip("Remove this webhook row.");
-        }
-
-        ImGui.Spacing();
     }
 
     private void ToggleEnabled(DiscordWebhookEntry entry, bool desired, int index)
@@ -611,9 +447,22 @@ public sealed class DiscordWebhookTab
         });
     }
 
-    private static void CentreForWidth(float width)
+    private static void DrawSetupGuide()
     {
-        var avail = ImGui.GetContentRegionAvail().X;
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, (avail - width) * 0.5f));
+        using var card = UiCard.Begin("guide", CardStyle.Panel, "Webhook setup", stretch: true);
+        if (!card.Success)
+            return;
+
+        UiNumberedStep.Draw(1, "In Discord, open the settings (gear icon) for the channel where your host card should appear.");
+        UiNumberedStep.Draw(2, "Go to Integrations → Webhooks. Create or select a webhook, then copy its URL.");
+        UiNumberedStep.Draw(3, "Paste the URL below. Tick 'Enable' when ready so the plugin can manage the message.");
+        UiNumberedStep.Draw(4, "Use the + button to add webhooks and the bin to remove them. One row must always remain.");
+        UiNumberedStep.Draw(5, "The embed updates during your session and reverts to 'No gamba available' when stopped.");
+    }
+
+    private static bool DrawClearBanner()
+    {
+        ImGui.SameLine();
+        return UiIconButton.Draw("clear", FontAwesomeIcon.TrashAlt, "Remove custom banner and revert to default.", Variant.Danger);
     }
 }

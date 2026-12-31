@@ -1,166 +1,115 @@
-using System;
 using System.Numerics;
-using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
-using Dalamud.Interface.Utility;
-using GambaWhere.Config;
 using GambaWhere.Services;
 using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Fonts;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-/// <summary>Tab with support and contact links.</summary>
 public class SupportTab
 {
-    private readonly ImageService _imageService;
-    private readonly Configuration _config;
-
     private const string OofGamesDiscordUrl = "https://discord.gg/vM6ff4h5Ym";
     private const string OofGamesWebsiteUrl = "https://oofgames.fyi";
+    private const float CreatorStackWidth = 560f;
+    private const float LinksStackWidth = 400f;
 
-    private const string DiscordJoinLine = "Join the OOF Games Discord ";
-    private const string WebsiteVisitLine = "Visit the OOF Games Website ";
+    private static readonly Vector2 LogoSize = new(186f, 186f);
 
-    private const float LogoSide = 160f;
+    private readonly ImageService _imageService;
 
-    public SupportTab(ImageService imageService, Configuration config)
+    public SupportTab(ImageService imageService)
     {
         _imageService = imageService;
-        _config = config;
     }
 
     public void Draw()
     {
-        DrawBranding();
-        ImGuiHelpers.ScaledDummy(6f);
-        ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(8f);
-        DrawSupportGuidance();
-        DrawDiscordInvite();
+        DrawCreator();
+        DrawFaq();
     }
 
-    private void DrawBranding()
+    private void DrawCreator()
     {
-        var side = LogoSide * ImGuiHelpers.GlobalScale;
-        var logoDrawSize = new Vector2(side, side);
-        CentreForWidth(logoDrawSize.X);
+        using var card = UiCard.Begin("creator", CardStyle.Panel, "Created by OOF Games");
+        if (!card.Success)
+            return;
 
-        var tex = _imageService.GetBundled("Icons/oofgames.png");
-        if (tex != null)
-            ImGui.Image(tex.Handle, logoDrawSize);
-        else
-            DrawLogoPlaceholder(logoDrawSize);
+        using var columns = UiColumns.Begin("creatorColumns", [0f, 1f], CreatorStackWidth);
+        UiImage.Draw(_imageService.GetBundledTexture("Icons/oofgames.png"), LogoSize);
 
-        ImGuiHelpers.ScaledDummy(4f);
-        const string attribution = "Created by OOF Games";
-        CentreForWidth(ImGui.CalcTextSize(attribution).X);
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1f));
-        ImGui.TextUnformatted(attribution);
-        ImGui.PopStyleColor();
+        columns.Next();
+        UiText.Draw("PLAY HARD, WIN BIG", Tone.Primary, TextSize.Heading);
+        UiText.Draw("Gamba Where is an OOF Games experience. Get support, updates, and community resources below.");
+        DrawLinks();
+        UiText.Draw("Join the OOF Games Discord, or visit the OOF Games website.", Tone.Muted, TextSize.Small);
     }
 
-    private void DrawSupportGuidance()
+    private void DrawLinks()
     {
-        DrawFaqSection(
-            "##faq_venue",
+        var discordLogo = _imageService.GetBundledTexture("Icons/discordlogo.png");
+
+        using var columns = UiColumns.Begin("links", [1f, 1f], LinksStackWidth);
+        if (UiButton.Draw("discord", discordLogo, "Join the Discord", Variant.Primary, ButtonSize.Large, true, LinkTooltip(OofGamesDiscordUrl)))
+            OpenBrowser.TryOpen(OofGamesDiscordUrl);
+
+        columns.Next();
+        if (UiButton.Draw("website", FontAwesomeIcon.Globe, "OOF Games Website", Variant.Secondary, ButtonSize.Large, true, LinkTooltip(OofGamesWebsiteUrl)))
+            OpenBrowser.TryOpen(OofGamesWebsiteUrl);
+    }
+
+    private static void DrawFaq()
+    {
+        using var card = UiCard.Begin("faq", CardStyle.Panel, "Frequently Asked Questions");
+        if (!card.Success)
+            return;
+
+        using var list = UiList.Begin();
+
+        DrawQuestion(
+            "venue",
             "How do I add a venue?",
-            "Open Support → Add Venue for the Join Discord button and the full guide. Submissions are handled in #add_venue under the Support category.");
+            "Open Guide → Add Venue for the Join Discord button and the full guide. Submissions are handled in #add_venue under the Support category.");
 
-        DrawFaqSection(
-            "##faq_discord_bot",
+        DrawQuestion(
+            "discordBot",
             "Is there a Discord bot for this?",
-            "Yes. Open Support → Gamba Where Bot for the invite link, setup guide, and command reference. You can brand the tracker with your venue image and nickname, and filter events by dealer or venue name.");
+            "Yes. Open Guide → Gamba Where Bot for the invite link, setup guide, and command reference. You can brand the tracker with your venue image and nickname, and filter events by dealer or venue name.");
 
-        DrawFaqSection(
-            "##faq_bug",
+        DrawQuestion(
+            "nearby",
+            "Why did a window open, and what is on the floor?",
+            "Somebody near you is hosting a game you can join, such as Spin the Bottle, and the bottle belongs to it. Only players with Gamba Where can see it. You can turn off the window, the props or both under Settings → UI → Nearby Games.");
+
+        DrawQuestion(
+            "privacy",
+            "What is sent when I join a nearby game?",
+            "Your name, only when you press Join, and your location, only when there is a game where you are. Both are scrambled on your PC first, so the server never gets a readable one.");
+
+        DrawQuestion(
+            "bug",
             "How do I report a bug?",
             "Post in #report_bugs with a clear description of what you were doing when the problem occurred. Screenshots help us reproduce and fix issues.");
 
-        DrawFaqSection(
-            "##faq_feature",
+        DrawQuestion(
+            "feature",
             "How do I request a feature?",
             "Use #request_features and explain what you would like added, plus any context that helps us understand the request.");
 
-        DrawFaqSection(
-            "##faq_software",
+        DrawQuestion(
+            "software",
             "Can I request a plugin, Discord bot or website?",
             "For a similar plugin, a Discord bot, another plugin type or a website, post in #request_software and we will see what we can do.");
     }
 
-    private void DrawFaqSection(string idSuffix, string heading, string body)
+    private static void DrawQuestion(string id, string question, string answer)
     {
-        var p = _config.PrimaryColour;
-        var s = _config.SecondaryColour;
-
-        ImGui.PushStyleColor(ImGuiCol.Header, ThemeColours.FaqHeaderNormal(p));
-        ImGui.PushStyleColor(ImGuiCol.HeaderHovered, ThemeColours.FaqHeaderHovered(p));
-        ImGui.PushStyleColor(ImGuiCol.HeaderActive, ThemeColours.FaqHeaderActive(p));
-        ImGui.PushStyleColor(ImGuiCol.Text, ThemeColours.AccentText(s));
-
-        if (ImGui.CollapsingHeader($"{heading}{idSuffix}", ImGuiTreeNodeFlags.DefaultOpen))
-        {
-            ImGui.PopStyleColor(4);
-            ImGui.TextWrapped(body);
-        }
-        else
-        {
-            ImGui.PopStyleColor(4);
-        }
-
-        ImGuiHelpers.ScaledDummy(6f);
+        using var entry = UiDisclosure.Begin(id, question);
+        if (entry.Success)
+            UiText.Draw(answer, Tone.Secondary, TextSize.Small);
     }
 
-    private static void DrawDiscordInvite()
-    {
-        var style = ImGui.GetStyle();
-        var rowH = ImGui.GetFrameHeight();
-        var avail = ImGui.GetContentRegionAvail();
-        var padBottom = 2f * ImGuiHelpers.GlobalScale;
-        var liftUp = 14f * ImGuiHelpers.GlobalScale;
-        var rowsH = (rowH * 2f) + style.ItemSpacing.Y;
-        var spareY = Math.Max(0f, avail.Y - rowsH - padBottom - liftUp);
-        if (spareY > 0f)
-            ImGui.Dummy(new Vector2(1f, spareY));
-
-        DrawLinkRow("##openOofDiscord", DiscordJoinLine, OofGamesDiscordUrl);
-        DrawLinkRow("##openOofWebsite", WebsiteVisitLine, OofGamesWebsiteUrl);
-    }
-
-    private static void DrawLinkRow(string id, string label, string url)
-    {
-        var style = ImGui.GetStyle();
-        var btnW = ImGui.GetFrameHeight();
-        var rowW = ImGui.CalcTextSize(label).X + style.ItemSpacing.X + btnW;
-        CentreForWidth(rowW);
-
-        ImGui.BeginGroup();
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(label);
-        ImGui.SameLine();
-        if (ImGuiComponents.IconButton(id, FontAwesomeIcon.Globe))
-            OpenBrowser.TryOpen(url);
-
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"Open in browser:\n{url}");
-
-        ImGui.EndGroup();
-    }
-
-    private static void CentreForWidth(float width)
-    {
-        var avail = ImGui.GetContentRegionAvail().X;
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, (avail - width) * 0.5f));
-    }
-
-    private static void DrawLogoPlaceholder(Vector2 size)
-    {
-        var pos = ImGui.GetCursorScreenPos();
-        ImGui.GetWindowDrawList().AddRectFilled(
-            pos,
-            pos + size,
-            ImGui.GetColorU32(new Vector4(0.18f, 0.18f, 0.18f, 1f)),
-            4f * ImGuiHelpers.GlobalScale);
-        ImGui.Dummy(size);
-    }
+    private static string LinkTooltip(string url) => $"Open in browser:\n{url}";
 }

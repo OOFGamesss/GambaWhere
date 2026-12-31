@@ -11,7 +11,6 @@ using GambaWhere.Models;
 
 namespace GambaWhere.API;
 
-/// <summary>GambaWhereClient event endpoints: list, paged list, create, update, and delete events.</summary>
 public partial class GambaWhereClient
 {
     public async Task<EventResponse[]?> GetEventsAsync(CancellationToken cancellationToken = default)
@@ -106,31 +105,6 @@ public partial class GambaWhereClient
         }
     }
 
-    private static string? ReadProblemDetail(string body)
-    {
-        if (string.IsNullOrWhiteSpace(body))
-            return null;
-
-        try
-        {
-            using var document = JsonDocument.Parse(body);
-            if (!document.RootElement.TryGetProperty("detail", out var detail))
-                return null;
-
-            if (detail.ValueKind == JsonValueKind.String)
-                return detail.GetString();
-
-            if (detail.ValueKind == JsonValueKind.Array && detail.GetArrayLength() > 0)
-                return detail[0].GetString();
-
-            return null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     public async Task<EventResponse?> PutEventAsync(string eventId, string sessionToken, PutEventRequest request)
     {
         try
@@ -183,32 +157,6 @@ public partial class GambaWhereClient
         }
     }
 
-    public async Task<EventResponse?> PutEventByCharacterAsync(string characterName, string sessionToken, PutEventRequest request)
-    {
-        try
-        {
-            using var message = new HttpRequestMessage(HttpMethod.Put, $"events/{Uri.EscapeDataString(characterName)}")
-            {
-                Content = JsonContent.Create(request, options: JsonOptions)
-            };
-            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
-
-            var response = await _http.SendAsync(message);
-            if (!response.IsSuccessStatusCode)
-            {
-                _log.Warning("PUT /events/{Name} failed: {Status}", characterName, response.StatusCode);
-                return null;
-            }
-
-            return await response.Content.ReadFromJsonAsync<EventResponse>(JsonOptions);
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "PUT /events/{Name} failed.", characterName);
-            return null;
-        }
-    }
-
     public async Task DeleteEventAsync(string eventId, string sessionToken)
     {
         try
@@ -225,6 +173,31 @@ public partial class GambaWhereClient
         catch (Exception ex)
         {
             _log.Warning(ex, "DELETE /events/id/{Id} failed.", eventId);
+        }
+    }
+
+    private static string? ReadProblemDetail(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("detail", out var detail))
+                return null;
+
+            if (detail.ValueKind == JsonValueKind.String)
+                return detail.GetString();
+
+            if (detail.ValueKind == JsonValueKind.Array && detail.GetArrayLength() > 0)
+                return detail[0].GetString();
+
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 }

@@ -5,7 +5,6 @@ using System.Numerics;
 
 namespace GambaWhere.Games;
 
-/// <summary>A game category (Bingo, Blackjack, ...): its colour/theme bucket and the manual rules every game in it shares.</summary>
 public sealed record GameCategory(
     string Key,
     Vector4 Background,
@@ -19,9 +18,6 @@ public sealed record GameCategory(
 
 public static class GameCategories
 {
-    private static readonly Vector4 DefaultBackground = new(0.50f, 0.50f, 0.50f, 0.12f);
-    private static readonly Vector4 DefaultAccent = new(0.75f, 0.75f, 0.75f, 1f);
-
     public static readonly IReadOnlyList<GameCategory> Fallbacks = new GameCategory[]
     {
         new("Aviator", new(0.72f, 0.88f, 1.00f, 0.18f), new(0.78f, 0.91f, 1.00f, 1f), 0xB8E0FF, "✈️", "✈️", "",
@@ -99,6 +95,9 @@ public static class GameCategories
         new("Spin the Wheel", new(0.90f, 0.60f, 0.70f, 0.18f), new(1.00f, 0.75f, 0.85f, 1f), 0xEC4899, "🎡", "<a:spinthewheel:1501971291257704728>", "",
             EmptyRulesMessage: "Contact Felix to add rules to this section."),
     };
+
+    private static readonly Vector4 DefaultBackground = new(0.50f, 0.50f, 0.50f, 0.12f);
+    private static readonly Vector4 DefaultAccent = new(0.75f, 0.75f, 0.75f, 1f);
 
     private static IReadOnlyList<GameCategory> _all = Fallbacks;
     private static string[] _keys = Fallbacks.Select(c => c.Key).ToArray();

@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Reads API timestamps as UTC even when the server omits the offset.</summary>
 public sealed class UtcDateTimeConverter : JsonConverter<DateTime>
 {
     public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

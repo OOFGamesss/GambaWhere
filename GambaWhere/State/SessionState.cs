@@ -4,7 +4,6 @@ using System.Threading;
 
 namespace GambaWhere.State;
 
-/// <summary>Runtime state for a single hosting session; a character may run several at once.</summary>
 public class SessionState
 {
     public bool IsActive { get; set; }

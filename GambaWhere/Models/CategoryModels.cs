@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Game type (category) API models returned by GET /games/types.</summary>
 public class GameTypeDto
 {
     [JsonPropertyName("id")]

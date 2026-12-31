@@ -1,9 +1,7 @@
-using System;
 using Dalamud.Bindings.ImGui;
 
 namespace GambaWhere.Utility;
 
-/// <summary>Trims wrapped text to a maximum number of rendered lines, appending an ellipsis when cut.</summary>
 public static class TextTruncate
 {
     public static string ToLines(string text, float wrapWidth, int maxLines)

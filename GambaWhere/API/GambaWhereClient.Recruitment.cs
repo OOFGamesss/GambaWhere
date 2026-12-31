@@ -11,7 +11,6 @@ using GambaWhere.Models;
 
 namespace GambaWhere.API;
 
-/// <summary>GambaWhereClient recruitment endpoints: paged list, create, update, and delete posts, plus the failure-message mapping.</summary>
 public partial class GambaWhereClient
 {
     public async Task<RecruitmentPageResponse?> GetRecruitmentPageAsync(

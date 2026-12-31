@@ -6,7 +6,6 @@ using Dalamud.Interface.Utility;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Green lightning card effect for GW Beta users.</summary>
 public static class BetaCardEffect
 {
     public static readonly Vector4 BaseColour = new(0.04f, 0.08f, 0.05f, 1f);

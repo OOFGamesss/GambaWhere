@@ -8,7 +8,6 @@ using GambaWhere.Models;
 
 namespace GambaWhere.API;
 
-/// <summary>GambaWhereClient game store endpoint: list the approved games.</summary>
 public partial class GambaWhereClient
 {
     public async Task<GameStoreGame[]?> GetGamesAsync(CancellationToken cancellationToken = default)

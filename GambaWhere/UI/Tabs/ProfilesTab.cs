@@ -1,12 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
 using Dalamud.Interface.ImGuiFileDialog;
-using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using GambaWhere.Config;
@@ -14,30 +11,35 @@ using GambaWhere.Services;
 using GambaWhere.UI.CardEffects;
 using GambaWhere.UI.Components;
 using GambaWhere.Utility;
+using PluginUI.Components;
+using PluginUI.Fonts;
+using PluginUI.Layout;
+using PluginUI.Theme;
 
 namespace GambaWhere.UI.Tabs;
 
-/// <summary>Create, edit, and delete local host profiles attached to hosted events.</summary>
-public class ProfilesTab
+public partial class ProfilesTab
 {
-    private readonly Configuration _config;
-    private readonly ImageService _imageService;
-    private readonly PlayerInfoService _playerInfo;
-    private readonly FileDialogManager _fileDialog = new();
-    private readonly ThemedCard _card = new();
-    private readonly ProfileImageCropper _cropper = new();
-
-    private static string[] PreferredGameOptions => GambaEventsTab.KnownGameTypes;
+    private const int MaxBioLines = 5;
+    private const int CardBioLines = 2;
+    private const float CardAvatarSize = 80f;
+    private const float MinimumCardWidth = 340f;
 
     private static readonly string[] DecorationLabels = ["None", "[Beta] Gamba Where", "[Booster] Galaxy", "[Booster] Hearts", "[Booster] Holographic", "Christmas", "Halloween", "High Roller"];
     private static readonly string[] DecorationValues = ["none", "gwbeta", "galaxy", "hearts", "booster", "christmas", "halloween", "highroller"];
     private static readonly string[] BoosterLockedValues = ["booster", "hearts", "galaxy"];
+    private static readonly float[] CardWeights = [1f, 1f, 1f, 1f];
 
-    private const int MaxBioLines = 5;
+    private readonly Configuration _config;
+    private readonly ImageService _imageService;
+    private readonly PlayerInfoService _playerInfo;
+    private readonly FileDialogManager _fileDialog = new();
+    private readonly ProfileImageCropper _cropper = new();
+    private readonly HashSet<string> _draftGames = new();
+    private readonly ProfilePopup.Data _preview = new();
 
     private GambaProfile? _draft;
     private bool _isNew;
-    private readonly HashSet<string> _draftGames = new();
     private string? _pendingOriginalSource;
     private string? _pendingPreviewPath;
     private float _pendingZoom = 1f;
@@ -46,8 +48,7 @@ public class ProfilesTab
     private string? _pendingImageError;
     private string? _editError;
     private string? _pendingBrowsePath;
-
-    private static readonly Vector4 SoftRed = new(1f, 0.4f, 0.4f, 1f);
+    private GambaProfile? _pendingDeletion;
 
     public ProfilesTab(Configuration config, ImageService imageService, PlayerInfoService playerInfo)
     {
@@ -56,9 +57,11 @@ public class ProfilesTab
         _playerInfo = playerInfo;
     }
 
+    private static string[] PreferredGameOptions => GambaEventsTab.KnownGameTypes;
+
     public void Draw()
     {
-        _fileDialog.Draw();
+        DrawFileDialog();
 
         if (_pendingBrowsePath != null)
         {
@@ -66,347 +69,107 @@ public class ProfilesTab
             _pendingBrowsePath = null;
         }
 
-        if (_cropper.Draw(_imageService, _config, out var crop))
+        if (_cropper.Draw(_imageService, out var crop))
             ApplyCrop(crop);
 
-        ImGuiHelpers.ScaledDummy(8f);
-
         if (_draft != null)
-            DrawEditorCard();
+            DrawEditor(_draft);
         else
             DrawList();
     }
 
+    private void DrawFileDialog()
+    {
+        using var colours = ImRaii.DefaultColors();
+        using var style = ImRaii.DefaultStyle();
+        _fileDialog.Draw();
+    }
+
     private void DrawList()
     {
-        DrawNewProfileButton();
-        ImGuiHelpers.ScaledDummy(6f);
+        if (UiButton.Draw("newProfile", FontAwesomeIcon.Plus, "New Profile", Variant.Success))
+            BeginCreate();
 
         if (_config.Profiles.Count == 0)
         {
-            ImGui.TextDisabled("No profiles yet. Create one to attach your picture, bio, and preferred games to your events.");
+            UiEmptyState.Draw(FontAwesomeIcon.IdBadge, "No profiles yet", "Create one to attach your picture, bio, and preferred games to your events.");
             return;
         }
 
-        var scale = ImGuiHelpers.GlobalScale;
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var minCardWidth = 300f * scale;
-        var avail = ImGui.GetContentRegionAvail().X;
-        var columns = avail >= minCardWidth * 2f + spacing ? 2 : 1;
-        var cardW = columns == 2 ? (avail - spacing) * 0.5f : avail;
-        var cardHeight = 315f * scale;
-
-        var profiles = _config.Profiles.ToList();
-        for (var i = 0; i < profiles.Count; i++)
-        {
-            if (columns == 2 && i % 2 == 1)
-                ImGui.SameLine();
-            DrawProfileCard(profiles[i], cardW, cardHeight);
-        }
+        DrawProfileCards();
+        DeletePendingProfile();
     }
 
-    private void DrawNewProfileButton()
+    private void DrawProfileCards()
     {
-        var margin = 8f * ImGuiHelpers.GlobalScale;
-        var size = UIHelper.CalcButtonSize(FontAwesomeIcon.Plus, "New Profile");
-        var avail = ImGui.GetContentRegionAvail().X;
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, avail - margin - size.X));
+        var profiles = _config.Profiles;
+        var columnCount = CountCardColumns();
+        var weights = CardWeights.AsSpan(0, columnCount);
 
-        using (UIHelper.PushGreenButtonColours())
+        for (var first = 0; first < profiles.Count; first += columnCount)
         {
-            if (UIHelper.IconTextButton(FontAwesomeIcon.Plus, "New Profile", "##NewProfile"))
-                BeginCreate();
+            using var id = ImRaii.PushId(first);
+            using var columns = UiColumns.Begin("profiles", weights, 0f);
+            var end = Math.Min(first + columnCount, profiles.Count);
+            for (var i = first; i < end; i++)
+            {
+                if (i > first)
+                    columns.Next();
+
+                DrawProfileCard(profiles[i]);
+            }
         }
     }
 
-    private void DrawProfileCard(GambaProfile profile, float cardW, float cardHeight)
+    private void DrawProfileCard(GambaProfile profile)
     {
         using var id = ImRaii.PushId(profile.Id);
 
-        var scale = ImGuiHelpers.GlobalScale;
-        var rounding = 6f * scale;
-        var accent = _config.SecondaryColour;
-        var cardEffect = CardEffectResolver.Resolve(profile.CardEffectStyle, profile.Booster);
-        var cardBg = CardEffectResolver.BaseColour(cardEffect) ?? ThemeColours.CardBackground(_config.PrimaryColour);
-
-        var clipMin = ImGui.GetWindowDrawList().GetClipRectMin();
-        var clipMax = ImGui.GetWindowDrawList().GetClipRectMax();
-
-        using var svRounding = ImRaii.PushStyle(ImGuiStyleVar.ChildRounding, rounding);
-        using var svBorder = ImRaii.PushStyle(ImGuiStyleVar.ChildBorderSize, 0f);
-        using var svPad = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, new Vector2(14f * scale, 12f * scale));
-        using var colBg = ImRaii.PushColor(ImGuiCol.ChildBg, cardBg);
-
-        using var child = ImRaii.Child("##pcard", new Vector2(cardW, cardHeight), false,
-            ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.AlwaysUseWindowPadding);
-        if (!child.Success)
+        var effect = CardEffectResolver.Resolve(profile.CardEffectStyle, profile.Booster);
+        using var card = EffectCard.Begin("card", effect, profile.Name, _imageService, stretch: true);
+        if (!card.Success)
             return;
 
-        var dl = ImGui.GetWindowDrawList();
-        dl.ChannelsSplit(2);
-        dl.ChannelsSetCurrent(1);
+        DrawCardHeading(profile);
+        DrawCardBio(profile.Bio);
+        DrawCardGames(profile.PreferredGames);
 
-        var title = string.IsNullOrWhiteSpace(profile.Name) ? "(unnamed)" : profile.Name;
+        using var footer = card.BeginFooter();
+        DrawCardButtons(profile);
+    }
 
-        var rowStartX = ImGui.GetCursorPosX();
-        var rowY = ImGui.GetCursorPosY();
-        var availW = ImGui.GetContentRegionAvail().X;
-        var actionsW = ProfileHeaderActionsWidth();
-        ImGui.SetCursorPos(new Vector2(rowStartX + availW - actionsW, rowY));
-        DrawProfileCardHeaderActions(profile);
-        ImGui.SetCursorPos(new Vector2(rowStartX, rowY));
-
-        ImGuiHelpers.ScaledDummy(6f);
-
-        var width = ImGui.GetContentRegionAvail().X;
-        var diameter = 80f * scale;
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, (width - diameter) * 0.5f));
+    private void DrawCardHeading(GambaProfile profile)
+    {
         var path = _imageService.GetProfileImagePath(profile.ImageFileName);
-        var tex = path != null ? _imageService.GetFromPath(path) : null;
-        ProfilePopup.DrawAvatarAt(dl, _imageService, ImGui.GetCursorScreenPos(), diameter, tex, profile.BorderStyle, profile.Booster);
-        ImGui.Dummy(new Vector2(diameter, diameter));
+        var picture = path != null ? _imageService.GetFromPath(path) : null;
+        var name = string.IsNullOrWhiteSpace(profile.Name) ? "(unnamed)" : profile.Name;
 
-        ImGuiHelpers.ScaledDummy(6f);
-        var nameSize = ImGui.CalcTextSize(title);
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, (ImGui.GetContentRegionAvail().X - nameSize.X) * 0.5f));
-        ImGui.TextColored(accent, title);
+        using var columns = UiColumns.Begin("heading", [1f, 0f], 0f);
+        ProfileAvatar.DrawInCard(_imageService, picture, CardAvatarSize, profile.BorderStyle, profile.Booster);
+        CardHeading.DrawBesidePicture(name, "");
 
+        columns.Next();
         if (profile.Booster)
-        {
-            ImGuiHelpers.ScaledDummy(2f);
-            const string label = "Booster";
-            var lblSize = ImGui.CalcTextSize(label);
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, (ImGui.GetContentRegionAvail().X - lblSize.X) * 0.5f));
-            ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.78f, 1f), label);
-        }
-
-        ImGuiHelpers.ScaledDummy(4f);
-        ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(4f);
-
-        var contentWidth = ImGui.GetContentRegionAvail().X;
-        ImGui.TextDisabled("Bio");
-        if (!string.IsNullOrWhiteSpace(profile.Bio))
-        {
-            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + contentWidth);
-            ImGui.TextWrapped(TextTruncate.ToLines(profile.Bio, contentWidth, 2));
-            ImGui.PopTextWrapPos();
-        }
-        else
-        {
-            ImGui.TextDisabled("No bio.");
-        }
-
-        ImGuiHelpers.ScaledDummy(6f);
-        ImGui.TextDisabled("Preferred Games");
-        if (profile.PreferredGames.Count > 0)
-            GamePill.DrawList(profile.PreferredGames, contentWidth);
-        else
-            ImGui.TextDisabled("None listed.");
-
-        var p0 = ImGui.GetWindowPos();
-        ProfilePopup.DrawCardBackground(dl, _imageService, p0, ImGui.GetWindowSize(), rounding, cardEffect, profile.Name, accent, (clipMin, clipMax));
+            UiBadge.Status("Booster", Tone.Highlight);
     }
 
-    private static float ProfileHeaderActionsWidth()
+    private void DrawCardButtons(GambaProfile profile)
     {
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var btn = ImGui.GetFrameHeight();
-        return btn * 2f + spacing;
-    }
-
-    private void DrawProfileCardHeaderActions(GambaProfile profile)
-    {
-        using var id = ImRaii.PushId(profile.Id);
-
-        using (ImRaii.PushColor(ImGuiCol.Button, Vector4.Zero)
-                   .Push(ImGuiCol.ButtonHovered, new Vector4(1f, 1f, 1f, 0.12f))
-                   .Push(ImGuiCol.ButtonActive, new Vector4(1f, 1f, 1f, 0.20f)))
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(0.96f, 0.66f, 0.13f, 1f)))
-            {
-                if (ImGuiComponents.IconButton("##EditProfile", FontAwesomeIcon.Pen))
-                    BeginEdit(profile);
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Edit");
-
-            ImGui.SameLine();
-
-            using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(0.92f, 0.34f, 0.34f, 1f)))
-            {
-                if (ImGuiComponents.IconButton("##DeleteProfile", FontAwesomeIcon.Trash))
-                    DeleteProfile(profile);
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Delete");
-        }
-    }
-
-    private static string ClampLines(string text, int maxLines)
-    {
-        var parts = text.Split('\n');
-        return parts.Length <= maxLines ? text : string.Join("\n", parts.Take(maxLines));
-    }
-
-    private void DrawEditorCard()
-    {
-        var title = _isNew ? "New Profile" : "Edit Profile";
-        _card.Draw("##profile_editor", title, _config.PrimaryColour, _config.SecondaryColour, DrawEditorBody);
-
-        ImGuiHelpers.ScaledDummy(10f);
-        DrawEditorButtons();
-    }
-
-    private void DrawEditorBody()
-    {
-        var draft = _draft!;
-
-        DrawEditorTopRow(draft);
-
-        ImGuiHelpers.ScaledDummy(4f);
-
-        ImGui.TextColored(_config.SecondaryColour, "Bio");
-        ImGui.SetNextItemWidth(-1);
-        var bio = draft.Bio;
-        if (ImGui.InputTextMultiline("##ProfileBio", ref bio, GambaProfile.BioMaxLength, new Vector2(0, 90 * ImGuiHelpers.GlobalScale)))
-            draft.Bio = ClampLines(bio, MaxBioLines);
-
-        var count = draft.Bio.Length;
-        var overLimit = count >= GambaProfile.BioMaxLength;
-        ImGui.TextColored(overLimit ? SoftRed : new Vector4(0.5f, 0.5f, 0.5f, 1f), $"{count} / {GambaProfile.BioMaxLength}");
-
-        ImGuiHelpers.ScaledDummy(8f);
-
-        ImGui.TextColored(_config.SecondaryColour, "Preferred Games");
-        ImGuiHelpers.ScaledDummy(2f);
-        GamePill.DrawSelector(PreferredGameOptions, _draftGames, ImGui.GetContentRegionAvail().X, "editor");
-
-        ImGuiHelpers.ScaledDummy(8f);
-        DrawDecorationPickers(draft);
-
-        ImGuiHelpers.ScaledDummy(8f);
-        ImGui.TextColored(_config.SecondaryColour, "Preview");
-        ImGuiHelpers.ScaledDummy(4f);
-        var previewData = new ProfilePopup.Data
-        {
-            DisplayName = FormatCharacterName(_playerInfo.GetCharacterName()),
-            Bio = draft.Bio,
-            PreferredGames = PreferredGameOptions.Where(_draftGames.Contains).ToList(),
-            Booster = draft.Booster,
-            BorderStyle = draft.BorderStyle,
-            CardEffectStyle = draft.CardEffectStyle,
-        };
-        ProfilePopup.DrawInlinePreview(_imageService, _config, previewData, ResolveDraftTexture(draft));
-
-        if (!string.IsNullOrEmpty(_editError))
-        {
-            ImGuiHelpers.ScaledDummy(6f);
-            ImGui.TextColored(SoftRed, _editError);
-        }
-    }
-
-    private void DrawDecorationPickers(GambaProfile draft)
-    {
-        ImGui.TextColored(_config.SecondaryColour, "Decorations");
-        ImGuiHelpers.ScaledDummy(2f);
-
-        var hasKey = !string.IsNullOrWhiteSpace(_config.BoosterKey);
-
-        using var table = ImRaii.Table("##deco_pickers", 2, ImGuiTableFlags.SizingStretchSame);
-        if (!table)
-            return;
-
-        ImGui.TableNextColumn();
-        ImGui.TextDisabled("Profile Border");
-        ImGui.SetNextItemWidth(-1);
-        var borderIdx = Array.IndexOf(DecorationValues, draft.BorderStyle);
-        if (borderIdx < 0) borderIdx = 0;
-        if (ImGui.BeginCombo("##BorderStyle", DecorationLabels[borderIdx]))
-        {
-            for (var i = 0; i < DecorationValues.Length; i++)
-            {
-                using var itemDisabled = ImRaii.Disabled(BoosterLockedValues.Contains(DecorationValues[i]) && !hasKey);
-                if (ImGui.Selectable(DecorationLabels[i], i == borderIdx))
-                    draft.BorderStyle = DecorationValues[i];
-            }
-            ImGui.EndCombo();
-        }
-
-        ImGui.TableNextColumn();
-        ImGui.TextDisabled("Card Effect");
-        ImGui.SetNextItemWidth(-1);
-        var effectIdx = Array.IndexOf(DecorationValues, draft.CardEffectStyle);
-        if (effectIdx < 0) effectIdx = 0;
-        if (ImGui.BeginCombo("##CardEffectStyle", DecorationLabels[effectIdx]))
-        {
-            for (var i = 0; i < DecorationValues.Length; i++)
-            {
-                using var itemDisabled = ImRaii.Disabled(BoosterLockedValues.Contains(DecorationValues[i]) && !hasKey);
-                if (ImGui.Selectable(DecorationLabels[i], i == effectIdx))
-                    draft.CardEffectStyle = DecorationValues[i];
-            }
-            ImGui.EndCombo();
-        }
-    }
-
-    private void DrawEditorTopRow(GambaProfile draft)
-    {
-        using var table = ImRaii.Table("##editor_top", 2, ImGuiTableFlags.SizingStretchSame);
-        if (!table)
-            return;
-
-        ImGui.TableNextColumn();
-        ImGui.TextColored(_config.SecondaryColour, "Profile Name");
-        ImGui.SetNextItemWidth(-1);
-        var name = draft.Name;
-        if (ImGui.InputText("##ProfileName", ref name, 64))
-            draft.Name = name;
-
-        ImGui.TableNextColumn();
-        ImGui.TextColored(_config.SecondaryColour, "Picture");
-
-        if (UIHelper.IconTextButton(FontAwesomeIcon.FolderOpen, HasPicture(draft) ? "Change Picture" : "Choose Picture", "##ChoosePicture"))
-            OpenPicturePicker();
-
-        if (CanReCrop(draft))
-        {
-            ImGui.SameLine();
-            if (UIHelper.IconTextButton(FontAwesomeIcon.Crop, "Adjust Crop", "##AdjustCrop"))
-                OpenCropEditor(draft);
-        }
-
-        ImGui.TextDisabled("PNG or JPG, max 5 MB.");
-
-        if (_pendingImageError != null)
-            ImGui.TextColored(SoftRed, _pendingImageError);
-    }
-
-    private void DrawEditorButtons()
-    {
-        var scale = ImGuiHelpers.GlobalScale;
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var saveSize = new Vector2(160f * scale, 44f * scale);
-        var cancelSize = new Vector2(140f * scale, 44f * scale);
-        var total = saveSize.X + spacing + cancelSize.X;
-
-        var baseX = ImGui.GetCursorPosX();
-        var avail = ImGui.GetContentRegionAvail().X;
-        ImGui.SetCursorPosX(baseX + Math.Max(0f, (avail - total) * 0.5f));
-
-        using (ImRaii.Disabled(!CanSaveDraft()))
-        using (UIHelper.PushGreenButtonColours())
-        {
-            if (UIHelper.IconTextButton(FontAwesomeIcon.Save, "Save", saveSize, "##SaveProfile"))
-                SaveDraft();
-        }
+        if (UiIconButton.Draw("edit", FontAwesomeIcon.Pen, "Edit"))
+            BeginEdit(profile);
 
         ImGui.SameLine();
-        using (UIHelper.PushRedButtonColours())
-        {
-            if (UIHelper.IconTextButton(FontAwesomeIcon.Times, "Cancel", cancelSize, "##CancelProfile"))
-                CancelEdit();
-        }
+        if (UiGuardedButton.DrawIcon("delete", FontAwesomeIcon.TrashAlt, "Delete", Variant.Danger))
+            _pendingDeletion = profile;
+    }
+
+    private void DeletePendingProfile()
+    {
+        if (_pendingDeletion == null)
+            return;
+
+        DeleteProfile(_pendingDeletion);
+        _pendingDeletion = null;
     }
 
     private bool HasPicture(GambaProfile draft) =>
@@ -429,15 +192,6 @@ public class ProfilesTab
             ?? _imageService.GetProfileImagePath(draft.ImageFileName);
     }
 
-    private IDalamudTextureWrap? ResolveDraftTexture(GambaProfile draft)
-    {
-        if (_pendingPreviewPath != null)
-            return _imageService.GetFromPath(_pendingPreviewPath);
-
-        var path = _imageService.GetProfileImagePath(draft.ImageFileName);
-        return path != null ? _imageService.GetFromPath(path) : null;
-    }
-
     private void BeginCreate()
     {
         _draft = new GambaProfile();
@@ -445,6 +199,7 @@ public class ProfilesTab
         _draftGames.Clear();
         ResetPendingPicture();
         _editError = null;
+        RefreshPreviewGames();
     }
 
     private void BeginEdit(GambaProfile profile)
@@ -456,6 +211,7 @@ public class ProfilesTab
             _draftGames.Add(g);
         ResetPendingPicture();
         _editError = null;
+        RefreshPreviewGames();
     }
 
     private void CancelEdit()
@@ -627,11 +383,38 @@ public class ProfilesTab
         _config.Save();
     }
 
-    private static string FormatCharacterName(string? raw)
+    private static int CountCardColumns()
     {
-        if (raw == null) return "(not logged in)";
-        var parts = raw.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length >= 2 ? $"{string.Join(' ', parts[..^1])}@{parts[^1]}" : raw;
+        var gap = ImGui.GetStyle().ItemSpacing.X;
+        var cardWidth = MinimumCardWidth * ImGuiHelpers.GlobalScale;
+        var available = ImGui.GetContentRegionAvail().X;
+        var count = (int)((available + gap) / (cardWidth + gap));
+        return Math.Clamp(count, 1, CardWeights.Length);
+    }
+
+    private static void DrawCardBio(string bio)
+    {
+        UiText.Draw("Bio", Tone.Muted, TextSize.Small);
+        if (string.IsNullOrWhiteSpace(bio))
+        {
+            UiText.Draw("No bio.", Tone.Disabled);
+            return;
+        }
+
+        var width = ImGui.GetContentRegionAvail().X;
+        UiText.Draw(TextTruncate.ToLines(bio, width, CardBioLines));
+    }
+
+    private static void DrawCardGames(List<string> games)
+    {
+        UiText.Draw("Preferred Games", Tone.Muted, TextSize.Small);
+        if (games.Count == 0)
+        {
+            UiText.Draw("None listed.", Tone.Disabled);
+            return;
+        }
+
+        GamePill.DrawList(games, ImGui.GetContentRegionAvail().X);
     }
 
     private static GambaProfile Clone(GambaProfile source) => new()

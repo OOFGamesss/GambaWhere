@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using GambaWhere.Utility;
 using Newtonsoft.Json.Linq;
 
 namespace GambaWhere.IPC;
 
-/// <summary>Validates and sanitises a partner's raw IPC v2 rules payload into a safe label/value map, rejecting anything malformed, oversized, wrongly typed or containing disallowed content.</summary>
 internal static class AutomaticRulesValidator
 {
     private const int MaxRules = 10;
@@ -14,7 +14,7 @@ internal static class AutomaticRulesValidator
 
     public static Dictionary<string, object>? Validate(object? rawPayload)
     {
-        var array = AutomaticRuleReader.ToJObject(rawPayload)?.GetValue("Rules", StringComparison.OrdinalIgnoreCase) as JArray;
+        var array = ToJObject(rawPayload)?.GetValue("Rules", StringComparison.OrdinalIgnoreCase) as JArray;
         if (array == null || array.Count == 0 || array.Count > MaxRules)
             return null;
 
@@ -33,6 +33,32 @@ internal static class AutomaticRulesValidator
         }
 
         return result.Count > 0 ? result : null;
+    }
+
+    private static JObject? ToJObject(object? raw)
+    {
+        try
+        {
+            switch (raw)
+            {
+                case null:
+                    return null;
+                case JObject jo:
+                    return jo;
+                case string s when !string.IsNullOrWhiteSpace(s):
+                    return JObject.Parse(s);
+                case JsonElement je:
+                    return JObject.Parse(je.GetRawText());
+                case JToken token:
+                    return token as JObject;
+                default:
+                    return JObject.FromObject(raw);
+            }
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? CleanLabel(JToken? token)

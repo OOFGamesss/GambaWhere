@@ -6,7 +6,6 @@ using GambaWhere.Services;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Central dispatcher for all card effect draw calls.</summary>
 public static class CardEffectDrawer
 {
     public static void DrawFill(ImDrawListPtr dl, CardEffectType effect, Vector2 min, Vector2 max, double time, uint seed, ImageService images)

@@ -1,35 +1,22 @@
+using System;
+using System.Collections.Generic;
 using Dalamud.Configuration;
 using GambaWhere.Alerting;
 using GambaWhere.Games;
 using GambaWhere.Models;
-using System;
-using System.Collections.Generic;
-using System.Numerics;
 
 namespace GambaWhere.Config;
 
-/// <summary>Saved settings and session state.</summary>
 [Serializable]
 public class Configuration : IPluginConfiguration
 {
+    private static readonly TimeSpan KnownRuleSourceRefreshInterval = TimeSpan.FromHours(1);
+
+    private readonly object _knownRuleSourceGate = new();
+
     public int Version { get; set; } = 1;
 
     public List<ActiveSessionSnapshot> ActiveSessions { get; set; } = new();
-
-    public string? ActiveSessionToken { get; set; }
-    public string? ActiveCharacterName { get; set; }
-    public string? ActiveGameType { get; set; }
-    public string? ActiveVenueName { get; set; }
-    public string? ActiveRulesJson { get; set; }
-    public string? ActiveDescription { get; set; }
-    public string? ActiveLocation { get; set; }
-    public DateTime? ActiveStartedAt { get; set; }
-    public DateTime? ActiveAutoEndAt { get; set; }
-    public bool ActiveIsPaused { get; set; }
-    public DateTime? ActivePausedAt { get; set; }
-    public long ActiveTotalPausedDurationTicks { get; set; }
-    public string? ActiveDiscordUrl { get; set; }
-    public string? ActiveImageUrl { get; set; }
 
     public bool AutoSessionDetection { get; set; } = true;
 
@@ -62,8 +49,13 @@ public class Configuration : IPluginConfiguration
 
     public Dictionary<string, bool> MinimapHostGameTypeEnabled { get; set; } = new();
 
-    public bool IsMinimapGameTypeEnabled(string gameType) =>
-        !MinimapHostGameTypeEnabled.TryGetValue(gameType, out var enabled) || enabled;
+    public bool NearbyGamesEnabled { get; set; } = true;
+    public bool NearbyWindowOpensItself { get; set; } = true;
+    public bool PropsEnabled { get; set; } = true;
+    public bool PropSoundEnabled { get; set; } = true;
+    public int PropSoundVolume { get; set; } = 100;
+    public string PropServerAddress { get; set; } = string.Empty;
+    public string SpinTheBottleServerAddress { get; set; } = string.Empty;
 
     public List<string> FavouriteVenues { get; set; } = new();
 
@@ -80,20 +72,15 @@ public class Configuration : IPluginConfiguration
 
     public bool ShowNsfwRecruitment { get; set; }
 
-    public Vector4 PrimaryColour { get; set; } = DefaultPrimaryColour;
-    public Vector4 SecondaryColour { get; set; } = DefaultSecondaryColour;
+    public Dictionary<string, string> ThemeOverrides { get; set; } = new();
 
     public string? CustomIdleBannerFileName { get; set; }
     public string? CustomActiveBannerFileName { get; set; }
 
-    public static Vector4 DefaultPrimaryColour => new(0.60f, 0.0f, 1.0f, 1f);
-    public static Vector4 DefaultSecondaryColour => new(0.0f, 0.88f, 0.85f, 1f);
+    public bool IsMinimapGameTypeEnabled(string gameType) =>
+        !MinimapHostGameTypeEnabled.TryGetValue(gameType, out var enabled) || enabled;
 
     public void Save() => global::GambaWhere.GambaWhere.PluginInterface.SavePluginConfig(this);
-
-    private readonly object _knownRuleSourceGate = new();
-
-    private static readonly TimeSpan KnownRuleSourceRefreshInterval = TimeSpan.FromHours(1);
 
     public void RememberRuleSource(string name, string category)
     {
@@ -128,14 +115,6 @@ public class Configuration : IPluginConfiguration
             Save();
     }
 
-    public bool IsKnownRuleSource(string name, string category)
-    {
-        lock (_knownRuleSourceGate)
-            return KnownRuleSources.Exists(
-                s => string.Equals(s.Name, name, StringComparison.Ordinal)
-                     && string.Equals(s.Category, category, StringComparison.Ordinal));
-    }
-
     public List<string> KnownRuleSourceNames(string category)
     {
         lock (_knownRuleSourceGate)
@@ -149,53 +128,9 @@ public class Configuration : IPluginConfiguration
         }
     }
 
-    public void MigrateLegacyActiveSession()
-    {
-        if (string.IsNullOrEmpty(ActiveSessionToken)
-            || string.IsNullOrEmpty(ActiveCharacterName)
-            || ActiveSessions.Count > 0)
-            return;
-
-        ActiveSessions.Add(new ActiveSessionSnapshot
-        {
-            EventId = string.Empty,
-            SessionToken = ActiveSessionToken,
-            CharacterName = ActiveCharacterName,
-            GameType = ActiveGameType,
-            VenueName = ActiveVenueName,
-            RulesJson = ActiveRulesJson,
-            Description = ActiveDescription,
-            Location = ActiveLocation,
-            StartedAt = ActiveStartedAt,
-            AutoEndAt = ActiveAutoEndAt,
-            IsPaused = ActiveIsPaused,
-            PausedAt = ActivePausedAt,
-            TotalPausedDurationTicks = ActiveTotalPausedDurationTicks,
-            DiscordUrl = ActiveDiscordUrl,
-            ImageUrl = ActiveImageUrl,
-        });
-
-        ActiveSessionToken = null;
-        ActiveCharacterName = null;
-        ActiveGameType = null;
-        ActiveVenueName = null;
-        ActiveRulesJson = null;
-        ActiveDescription = null;
-        ActiveLocation = null;
-        ActiveStartedAt = null;
-        ActiveAutoEndAt = null;
-        ActiveIsPaused = false;
-        ActivePausedAt = null;
-        ActiveTotalPausedDurationTicks = 0;
-        ActiveDiscordUrl = null;
-        ActiveImageUrl = null;
-
-        Save();
-    }
-
     public void EnsureDefaultPresets()
     {
-        var configs = GameCatalog.CreateRuleConfigs();
+        var configs = PresetRules.CreateRuleConfigs();
         var keys = GameCategories.Keys;
 
         for (var i = 0; i < keys.Length; i++)

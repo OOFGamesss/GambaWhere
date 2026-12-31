@@ -5,7 +5,6 @@ using Dalamud.Interface.Utility;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Holographic card effect for Discord server boosters.</summary>
 public static class BoosterCardEffect
 {
     public static readonly Vector4 BaseColour = new(0.07f, 0.06f, 0.12f, 1f);
@@ -24,6 +23,35 @@ public static class BoosterCardEffect
         dl.PushClipRect(min, max, true);
         DrawFoilStripes(dl, min, max, time);
         dl.PopClipRect();
+    }
+
+    public static void DrawHolographicBorder(ImDrawListPtr dl, Vector2 min, Vector2 max, float rounding, double time)
+    {
+        var thickness = 2.5f * ImGuiHelpers.GlobalScale;
+        var pts = CardEffectHelpers.BuildRoundedRectPerimeter(min, max, rounding, 6);
+        var n = pts.Count;
+        if (n < 2)
+            return;
+
+        var t = (float)time;
+
+        for (var i = 0; i < n; i++)
+        {
+            var a = pts[i];
+            var b = pts[(i + 1) % n];
+            var hue = CardEffectHelpers.Frac(i / (float)n - t * 0.15f);
+            dl.AddLine(a, b, ImGui.GetColorU32(CardEffectHelpers.Hsv(hue, 0.65f, 1f, 0.95f)), thickness);
+        }
+
+        var tail = Math.Max(2, n / 6);
+        var head = (int)(CardEffectHelpers.Frac(t * 0.12f) * n);
+        for (var k = 0; k < tail; k++)
+        {
+            var idx = (head + k) % n;
+            var fade = 1f - k / (float)tail;
+            dl.AddLine(pts[idx], pts[(idx + 1) % n],
+                ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.5f * fade)), thickness);
+        }
     }
 
     private static void DrawFoilStripes(ImDrawListPtr dl, Vector2 min, Vector2 max, double time)
@@ -85,35 +113,6 @@ public static class BoosterCardEffect
             var c = new Vector2(min.X + fx * w, min.Y + fy * h);
             var radius = (1.5f + twinkle * 2.5f) * scale;
             DrawSparkle(dl, c, radius, ImGui.GetColorU32(new Vector4(1f, 1f, 1f, alpha)));
-        }
-    }
-
-    public static void DrawHolographicBorder(ImDrawListPtr dl, Vector2 min, Vector2 max, float rounding, double time)
-    {
-        var thickness = 2.5f * ImGuiHelpers.GlobalScale;
-        var pts = CardEffectHelpers.BuildRoundedRectPerimeter(min, max, rounding, 6);
-        var n = pts.Count;
-        if (n < 2)
-            return;
-
-        var t = (float)time;
-
-        for (var i = 0; i < n; i++)
-        {
-            var a = pts[i];
-            var b = pts[(i + 1) % n];
-            var hue = CardEffectHelpers.Frac(i / (float)n - t * 0.15f);
-            dl.AddLine(a, b, ImGui.GetColorU32(CardEffectHelpers.Hsv(hue, 0.65f, 1f, 0.95f)), thickness);
-        }
-
-        var tail = Math.Max(2, n / 6);
-        var head = (int)(CardEffectHelpers.Frac(t * 0.12f) * n);
-        for (var k = 0; k < tail; k++)
-        {
-            var idx = (head + k) % n;
-            var fade = 1f - k / (float)tail;
-            dl.AddLine(pts[idx], pts[(idx + 1) % n],
-                ImGui.GetColorU32(new Vector4(1f, 1f, 1f, 0.5f * fade)), thickness);
         }
     }
 

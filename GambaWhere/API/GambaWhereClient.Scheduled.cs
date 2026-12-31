@@ -11,15 +11,14 @@ using GambaWhere.Models;
 
 namespace GambaWhere.API;
 
-/// <summary>GambaWhereClient scheduled session endpoints: list, paged list, create, edit, advance to the next occurrence, and delete a whole series.</summary>
 public partial class GambaWhereClient
 {
+    public const string UnconfirmedCreateMessage =
+        "The server never confirmed the schedule, so it may still have been created. Check Upcoming Gamba Events before booking it again.";
+
     private const int CreateAttempts = 3;
 
     private static readonly TimeSpan CreateRetryDelay = TimeSpan.FromSeconds(2);
-
-    public const string UnconfirmedCreateMessage =
-        "The server never confirmed the schedule, so it may still have been created. Check Upcoming Gamba Events before booking it again.";
 
     public async Task<ScheduledEventResponse[]?> GetScheduledAsync(
         string? characterName = null,
@@ -112,39 +111,6 @@ public partial class GambaWhereClient
         }
     }
 
-    private async Task<(ScheduledEventCreateResponse? Created, string? Error, bool Retryable)> TryPostScheduledAsync(
-        PostScheduledEventRequest request)
-    {
-        try
-        {
-            using var message = new HttpRequestMessage(HttpMethod.Post, "scheduled")
-            {
-                Content = JsonContent.Create(request, options: JsonOptions)
-            };
-
-            var response = await _http.SendAsync(message);
-            if (!response.IsSuccessStatusCode)
-            {
-                _log.Warning("POST /scheduled failed: {Status}", response.StatusCode);
-
-                var body = await response.Content.ReadAsStringAsync();
-                return (null, ReadProblemDetail(body), (int)response.StatusCode >= 500);
-            }
-
-            var created = await response.Content.ReadFromJsonAsync<ScheduledEventCreateResponse>(JsonOptions);
-            if (created != null)
-                return (created, null, false);
-
-            _log.Error("POST /scheduled returned {Status} with an unreadable body; the schedule may exist on the server.", response.StatusCode);
-            return (null, UnconfirmedCreateMessage, true);
-        }
-        catch (Exception ex)
-        {
-            _log.Error(ex, "POST /scheduled failed before the server's answer could be read.");
-            return (null, UnconfirmedCreateMessage, true);
-        }
-    }
-
     public async Task<(ScheduledEventResponse? Updated, string? Error)> PutScheduledAsync(
         string scheduleId,
         string sessionToken,
@@ -232,6 +198,39 @@ public partial class GambaWhereClient
         {
             _log.Warning(ex, "DELETE /scheduled/{Id} failed.", scheduleId);
             return false;
+        }
+    }
+
+    private async Task<(ScheduledEventCreateResponse? Created, string? Error, bool Retryable)> TryPostScheduledAsync(
+        PostScheduledEventRequest request)
+    {
+        try
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, "scheduled")
+            {
+                Content = JsonContent.Create(request, options: JsonOptions)
+            };
+
+            var response = await _http.SendAsync(message);
+            if (!response.IsSuccessStatusCode)
+            {
+                _log.Warning("POST /scheduled failed: {Status}", response.StatusCode);
+
+                var body = await response.Content.ReadAsStringAsync();
+                return (null, ReadProblemDetail(body), (int)response.StatusCode >= 500);
+            }
+
+            var created = await response.Content.ReadFromJsonAsync<ScheduledEventCreateResponse>(JsonOptions);
+            if (created != null)
+                return (created, null, false);
+
+            _log.Error("POST /scheduled returned {Status} with an unreadable body; the schedule may exist on the server.", response.StatusCode);
+            return (null, UnconfirmedCreateMessage, true);
+        }
+        catch (Exception ex)
+        {
+            _log.Error(ex, "POST /scheduled failed before the server's answer could be read.");
+            return (null, UnconfirmedCreateMessage, true);
         }
     }
 }

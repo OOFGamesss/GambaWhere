@@ -4,7 +4,6 @@ using System.Text;
 
 namespace GambaWhere.Alerting;
 
-/// <summary>Matching of watched host entries against character names.</summary>
 public static class HostNameMatcher
 {
     public const string AnyWorld = "Any world";

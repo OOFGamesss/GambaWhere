@@ -2,9 +2,6 @@ using System;
 
 namespace GambaWhere.Utility;
 
-/// <summary>
-/// Rejects user-entered text that contains URLs or HTML.
-/// </summary>
 public static class UserTextGuard
 {
     private static readonly string[] DisallowedPatterns =

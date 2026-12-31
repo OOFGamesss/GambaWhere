@@ -7,14 +7,13 @@ using System.Threading.Tasks;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin.Services;
 using GambaWhere.API;
-using GambaWhere.Models;
 using GambaWhere.Config;
 using GambaWhere.Discord;
+using GambaWhere.Models;
 using GambaWhere.State;
 
 namespace GambaWhere.Services;
 
-/// <summary>Manages the lifecycle of every hosting session, including start, pause, stop, heartbeat, and crash recovery.</summary>
 public class SessionService : IDisposable
 {
     public const string BreakMessage = "Gamba Host is currently on a break!";
@@ -35,8 +34,6 @@ public class SessionService : IDisposable
     private readonly object _loopGate = new();
 
     private CancellationTokenSource? _heartbeatCts;
-
-    public Func<string, string, Dictionary<string, object>?>? RefreshAutomaticRulesFromIpc { get; set; }
 
     public SessionService(
         GambaWhereClient client,
@@ -65,6 +62,8 @@ public class SessionService : IDisposable
         if (_playerInfo.IsLoggedIn && _config.ActiveSessions.Count > 0)
             _ = Task.Run(TryRecoverSessionsAsync);
     }
+
+    public Func<string, string, Dictionary<string, object>?>? RefreshAutomaticRulesFromIpc { get; set; }
 
     public async Task<(string? Error, EventCreateResponse? Created)> StartSessionAsync(
         PostEventRequest request,
@@ -107,49 +106,6 @@ public class SessionService : IDisposable
         QueueDiscordWebhook(() => _discordWebhook.SyncActiveSessionEmbedsAsync());
 
         return (null, response);
-    }
-
-    private void EnsureHeartbeatLoop()
-    {
-        lock (_loopGate)
-        {
-            if (_heartbeatCts != null)
-                return;
-
-            _heartbeatCts = new CancellationTokenSource();
-            var token = _heartbeatCts.Token;
-            _ = Task.Run(() => RunHeartbeatLoopAsync(token));
-        }
-    }
-
-    private void StopHeartbeatLoopIfIdle()
-    {
-        lock (_loopGate)
-        {
-            if (_sessions.AnyActive || _heartbeatCts == null)
-                return;
-
-            _heartbeatCts.Cancel();
-            _heartbeatCts.Dispose();
-            _heartbeatCts = null;
-        }
-    }
-
-    private void StartAutoEndTask(SessionState session)
-    {
-        if (!session.AutoEndAt.HasValue)
-            return;
-
-        var cts = new CancellationTokenSource();
-        session.AutoEndCts = cts;
-        _ = Task.Run(() => RunAutoEndAsync(session, session.AutoEndAt.Value, cts.Token));
-    }
-
-    private static void CancelAutoEndTask(SessionState session)
-    {
-        session.AutoEndCts?.Cancel();
-        session.AutoEndCts?.Dispose();
-        session.AutoEndCts = null;
     }
 
     public void UpdateSessionRules(string eventId, Dictionary<string, object> rules, Dictionary<string, object> ruleValues)
@@ -256,6 +212,42 @@ public class SessionService : IDisposable
         QueueDiscordWebhook(() => _discordWebhook.PublishIdleEmbedsAsync());
     }
 
+    private void EnsureHeartbeatLoop()
+    {
+        lock (_loopGate)
+        {
+            if (_heartbeatCts != null)
+                return;
+
+            _heartbeatCts = new CancellationTokenSource();
+            var token = _heartbeatCts.Token;
+            _ = Task.Run(() => RunHeartbeatLoopAsync(token));
+        }
+    }
+
+    private void StopHeartbeatLoopIfIdle()
+    {
+        lock (_loopGate)
+        {
+            if (_sessions.AnyActive || _heartbeatCts == null)
+                return;
+
+            _heartbeatCts.Cancel();
+            _heartbeatCts.Dispose();
+            _heartbeatCts = null;
+        }
+    }
+
+    private void StartAutoEndTask(SessionState session)
+    {
+        if (!session.AutoEndAt.HasValue)
+            return;
+
+        var cts = new CancellationTokenSource();
+        session.AutoEndCts = cts;
+        _ = Task.Run(() => RunAutoEndAsync(session, session.AutoEndAt.Value, cts.Token));
+    }
+
     private void OnLogin()
     {
         if (_config.ActiveSessions.Count > 0)
@@ -293,7 +285,9 @@ public class SessionService : IDisposable
 
     private async Task<bool> TryRecoverSessionAsync(ActiveSessionSnapshot snapshot)
     {
-        if (string.IsNullOrEmpty(snapshot.SessionToken) || string.IsNullOrEmpty(snapshot.CharacterName))
+        if (string.IsNullOrEmpty(snapshot.EventId)
+            || string.IsNullOrEmpty(snapshot.SessionToken)
+            || string.IsNullOrEmpty(snapshot.CharacterName))
             return false;
 
         var rules = TryDeserializeRules(snapshot.RulesJson);
@@ -304,9 +298,7 @@ public class SessionService : IDisposable
             BoosterKey = BoosterKeyForRequest()
         };
 
-        var response = string.IsNullOrEmpty(snapshot.EventId)
-            ? await _client.PutEventByCharacterAsync(snapshot.CharacterName, snapshot.SessionToken, putRequest)
-            : await _client.PutEventAsync(snapshot.EventId, snapshot.SessionToken, putRequest);
+        var response = await _client.PutEventAsync(snapshot.EventId, snapshot.SessionToken, putRequest);
 
         if (response == null || string.IsNullOrEmpty(response.Id))
             return false;
@@ -542,6 +534,13 @@ public class SessionService : IDisposable
         }).ToList();
 
         _config.Save();
+    }
+
+    private static void CancelAutoEndTask(SessionState session)
+    {
+        session.AutoEndCts?.Cancel();
+        session.AutoEndCts?.Dispose();
+        session.AutoEndCts = null;
     }
 
     private static Dictionary<string, object>? TryDeserializeRules(string? json)

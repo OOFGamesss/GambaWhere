@@ -1,9 +1,9 @@
-# GambaWhere IPC v2 integration
+# GambaWhere IPC integration
 
 This guide is for plugin developers who want their game to appear inside GambaWhere: an opened
 window prompt plus live "automatic rules" that a host can pick up without typing anything by hand.
 
-GambaWhere v2 is a push model. Your plugin calls two public gates that GambaWhere provides. You do
+GambaWhere uses a push model. Your plugin calls two public gates that GambaWhere provides. You do
 not need to expose any gates of your own, and GambaWhere needs no code changes to support a new game.
 
 ## The two gates
@@ -22,14 +22,20 @@ Subscribe with `pluginInterface.GetIpcSubscriber<...>(gateName)` and call `Invok
 
 The `category` argument must match one of GambaWhere's categories exactly (case sensitive):
 
+- `Aviator`
 - `Bingo`
 - `Blackjack`
 - `Chocobo Racing`
+- `Lottery`
+- `Marbles`
 - `Mini Games`
+- `Plinko`
 - `Poker`
 - `Roulette`
 - `Scratchcards`
+- `Slots`
 - `Spin the Wheel`
+- `Web Games`
 
 An unknown category is rejected (the call returns `false`).
 
@@ -38,9 +44,8 @@ An unknown category is rejected (the call returns `false`).
 `pluginName` is the label shown to the host. It is trimmed, must be 1 to 32 characters, and must not
 contain URLs or HTML (those submissions are rejected).
 
-If your game already ships inside GambaWhere's built in catalogue, send the exact same name as that
-catalogue entry's companion plugin name. GambaWhere then replaces the old entry with your live one
-instead of showing both. If you are a brand new game, any valid name is fine.
+Any valid name is fine. Send the same name to both gates and keep it the same between releases.
+GambaWhere remembers the names it has seen, so a changed name shows up as a second entry.
 
 ## Window opened
 

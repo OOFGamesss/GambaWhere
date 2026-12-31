@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Recruitment API models: the post read model, schedule entry, create and page response wrappers, and request bodies.</summary>
 public class RecruitmentPost
 {
     [JsonPropertyName("id")]

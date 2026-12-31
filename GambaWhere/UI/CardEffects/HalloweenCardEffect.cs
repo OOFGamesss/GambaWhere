@@ -8,9 +8,9 @@ namespace GambaWhere.UI.CardEffects;
 
 public static class HalloweenCardEffect
 {
-    public static readonly Vector4 BaseColour = new(0.07f, 0.04f, 0.10f, 1f);
-
     private const string SceneImage = "Profile Cards/halloweencard.png";
+
+    public static readonly Vector4 BaseColour = new(0.07f, 0.04f, 0.10f, 1f);
 
     private static readonly Vector4 DuskTop = new(0.09f, 0.04f, 0.14f, 0.85f);
     private static readonly Vector4 DuskBottom = new(0.18f, 0.06f, 0.16f, 0.85f);

@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Identifies which animated card effect is active for a given profile or post.</summary>
 public enum CardEffectType { None, Booster, Beta, Hearts, HighRoller, Galaxy, Halloween, Christmas }
 
 public static class CardEffectResolver

@@ -5,12 +5,11 @@ using System.Threading.Tasks;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using GambaWhere.API;
-using GambaWhere.Models;
 using GambaWhere.Config;
+using GambaWhere.Models;
 
 namespace GambaWhere.Services;
 
-/// <summary>Polls the API for events and feeds them to the alerting service.</summary>
 public sealed class EventAlertFeedService : IDisposable
 {
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(30);
@@ -62,7 +61,6 @@ public sealed class EventAlertFeedService : IDisposable
 
                 if (results != null)
                 {
-                    // _log.Information("[GambaWhere/AlertFeed] GET /events -> {Count} events.", results.Length);
                     OnEventsRefreshed?.Invoke(results);
                 }
             }

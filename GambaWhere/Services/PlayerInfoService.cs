@@ -1,14 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using GambaWhere.Models;
 using Lumina.Excel.Sheets;
 
-/// <summary>
-/// Reads the local player's identity and location, and resolves map coordinates and the nearest aetheryte.
-/// </summary>
 namespace GambaWhere.Services;
 
 public class PlayerInfoService
@@ -56,16 +56,6 @@ public class PlayerInfoService
             return null;
 
         return ResolveDataCentre(player.CurrentWorld.Value) ?? ResolveDataCentre(player.HomeWorld.Value);
-    }
-
-    private string? ResolveDataCentre(World world)
-    {
-        var dc = world.Unknown0 != 0
-                 && _dataManager.GetExcelSheet<WorldDCGroupType>().TryGetRow(world.Unknown0, out var logical)
-            ? logical.Name.ToString()
-            : world.DataCenter.Value.Name.ToString();
-
-        return string.IsNullOrWhiteSpace(dc) ? null : dc;
     }
 
     public unsafe string? GetCurrentArea()
@@ -149,9 +139,41 @@ public class PlayerInfoService
 
     public ulong GetObjectId() => _objectTable.LocalPlayer?.GameObjectId ?? 0;
 
-    public string? GetClosestAetheryte(string area, float mapX, float mapY)
+    public IEnumerable<PlayerIdentity> NearbyPlayers()
     {
-        if (!TryResolveZoneMap(area, out var zoneMap))
+        foreach (var gameObject in _objectTable)
+        {
+            if (gameObject is IPlayerCharacter character)
+                yield return IdentityOf(character);
+        }
+    }
+
+    public IPlayerCharacter? FindNearby(PlayerIdentity player)
+    {
+        foreach (var gameObject in _objectTable)
+        {
+            if (gameObject is not IPlayerCharacter character)
+                continue;
+
+            if (IdentityOf(character).IsSamePlayer(player))
+                return character;
+        }
+
+        return null;
+    }
+
+    public string GetAreaNameInClientLanguage(string englishArea)
+    {
+        if (!TryFindTerritory(englishArea, out var territory))
+            return englishArea;
+
+        var clientName = territory.PlaceName.Value.Name.ToString();
+        return string.IsNullOrWhiteSpace(clientName) ? englishArea : FormatPlaceAreaName(clientName);
+    }
+
+    public string? GetClosestAetheryte(string englishArea, float mapX, float mapY)
+    {
+        if (!TryResolveZoneMap(englishArea, out var zoneMap))
             return null;
 
         if (!_dataManager.GetSubrowExcelSheet<MapMarker>().TryGetRow(zoneMap.MapMarkerRange, out var markers))
@@ -183,6 +205,40 @@ public class PlayerInfoService
         }
 
         return string.IsNullOrEmpty(closest) ? null : closest;
+    }
+
+    public bool IsAethernetStopInAnotherTown(string englishArea, string aetheryteName)
+    {
+        if (!TryFindTerritory(englishArea, out var territory))
+            return false;
+
+        foreach (var stop in _dataManager.GetExcelSheet<Aetheryte>())
+        {
+            if (stop.IsAetheryte || stop.AethernetGroup == 0 || !stop.AethernetName.IsValid)
+                continue;
+
+            if (stop.Territory.RowId == territory.RowId)
+                continue;
+
+            var stopName = stop.AethernetName.Value.Name.ToString();
+            if (stopName.Contains(aetheryteName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static PlayerIdentity IdentityOf(IPlayerCharacter character) =>
+        new(character.Name.TextValue, character.HomeWorld.ValueNullable?.Name.ToString() ?? "");
+
+    private string? ResolveDataCentre(World world)
+    {
+        var dc = world.Unknown0 != 0
+                 && _dataManager.GetExcelSheet<WorldDCGroupType>().TryGetRow(world.Unknown0, out var logical)
+            ? logical.Name.ToString()
+            : world.DataCenter.Value.Name.ToString();
+
+        return string.IsNullOrWhiteSpace(dc) ? null : dc;
     }
 
     private bool TryGetPlayerMap(out Vector3 position, out Map map)
@@ -228,12 +284,23 @@ public class PlayerInfoService
             : null;
     }
 
-    private bool TryResolveZoneMap(string area, out Map zoneMap)
+    private bool TryResolveZoneMap(string englishArea, out Map zoneMap)
     {
         zoneMap = default;
 
-        area = area.Trim();
-        if (area.Length == 0)
+        if (!TryFindTerritory(englishArea, out var territory) || !territory.Map.IsValid)
+            return false;
+
+        zoneMap = territory.Map.Value;
+        return zoneMap.RowId != 0;
+    }
+
+    private bool TryFindTerritory(string englishArea, out TerritoryType match)
+    {
+        match = default;
+
+        var wantedArea = englishArea.Trim();
+        if (wantedArea.Length == 0)
             return false;
 
         foreach (var territory in _dataManager.GetExcelSheet<TerritoryType>())
@@ -241,17 +308,15 @@ public class PlayerInfoService
             if (territory.RowId == 0 || !territory.PlaceName.IsValid)
                 continue;
 
-            if (!FormatPlaceAreaName(territory.PlaceName.Value.Name.ToString())
-                    .Equals(area, StringComparison.OrdinalIgnoreCase))
+            var territoryArea = ResolvePlaceAreaName(territory);
+            if (!wantedArea.Equals(territoryArea, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (territory.Map.IsValid)
-                zoneMap = territory.Map.Value;
-
-            break;
+            match = territory;
+            return true;
         }
 
-        return zoneMap.RowId != 0;
+        return false;
     }
 
     private Map CurrentMap()

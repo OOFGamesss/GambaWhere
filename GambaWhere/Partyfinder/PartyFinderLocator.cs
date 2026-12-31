@@ -5,9 +5,6 @@ using Dalamud.Plugin.Services;
 
 namespace GambaWhere.Partyfinder;
 
-/// <summary>
-/// Locates a host's live Party Finder listing and opens its detail view so the user can join.
-/// </summary>
 public sealed class PartyFinderLocator : IDisposable
 {
     private const byte DataCentreArea = 0;
@@ -26,13 +23,6 @@ public sealed class PartyFinderLocator : IDisposable
     private static readonly TimeSpan StageBudget = TimeSpan.FromSeconds(8);
 
     private static readonly TimeSpan CollectWindow = TimeSpan.FromSeconds(1.5);
-
-    private enum Stage
-    {
-        Idle,
-        Reopening,
-        Collecting,
-    }
 
     private readonly IPartyFinderGui _partyFinderGui;
     private readonly IFramework _framework;
@@ -121,12 +111,6 @@ public sealed class PartyFinderLocator : IDisposable
 
         _interop.OpenWindow();
         BeginPhase(0);
-    }
-
-    public void Dispose()
-    {
-        _framework.Update -= OnFrameworkUpdate;
-        _partyFinderGui.ReceiveListing -= OnReceiveListing;
     }
 
     private void OnReceiveListing(IPartyFinderListing listing, IPartyFinderListingEventArgs args)
@@ -242,5 +226,18 @@ public sealed class PartyFinderLocator : IDisposable
     {
         _statusMessage = message;
         _statusUntil = DateTime.UtcNow.AddSeconds(6);
+    }
+
+    private enum Stage
+    {
+        Idle,
+        Reopening,
+        Collecting,
+    }
+
+    public void Dispose()
+    {
+        _framework.Update -= OnFrameworkUpdate;
+        _partyFinderGui.ReceiveListing -= OnReceiveListing;
     }
 }

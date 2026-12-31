@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace GambaWhere.Config;
 
-/// <summary>Small data types stored in the plugin config.</summary>
 [Serializable]
 public class DiscordWebhookEntry
 {

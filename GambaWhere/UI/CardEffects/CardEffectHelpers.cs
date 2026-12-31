@@ -5,7 +5,6 @@ using GambaWhere.UI.Components;
 
 namespace GambaWhere.UI.CardEffects;
 
-/// <summary>Shared math and geometry helpers used by card effect renderers.</summary>
 internal static class CardEffectHelpers
 {
     public static uint Seed(string key)

@@ -1,46 +1,43 @@
 using System;
 using System.Collections.Generic;
-using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility.Raii;
 using GambaWhere.Alerting;
+using PluginUI.Components;
 
 namespace GambaWhere.UI.Components;
 
-/// <summary>Combo box for searching and selecting a world.</summary>
 public static class WorldSearchCombo
 {
-    public static bool Draw(string id, IReadOnlyList<string> worlds, ref string? selected, ref string search)
+    public static bool Draw(string id, string label, IReadOnlyList<string> worlds, ref string? selected, ref string search)
     {
-        using var combo = ImRaii.Combo(id, selected ?? HostNameMatcher.AnyWorld);
-        if (!combo)
+        using var combo = UiSearchCombo.Begin(id, label, selected ?? HostNameMatcher.AnyWorld, ref search, "Search worlds...");
+        if (!combo.Success)
             return false;
 
         var changed = false;
-
-        ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("##WorldSearchInput", "Search", ref search, 32);
-
-        if (ImGui.Selectable($"{HostNameMatcher.AnyWorld}##AnyWorldOpt", selected == null))
+        if (combo.Option(HostNameMatcher.AnyWorld, selected == null))
         {
             selected = null;
             changed = true;
         }
 
-        ImGui.Separator();
-
         var filter = search.Trim();
-
+        var hasMatch = false;
         foreach (var world in worlds)
         {
-            if (filter.Length > 0 && !world.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            if (!world.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (!ImGui.Selectable(world, string.Equals(world, selected, StringComparison.OrdinalIgnoreCase)))
+            hasMatch = true;
+            var isSelected = string.Equals(world, selected, StringComparison.OrdinalIgnoreCase);
+            if (!combo.Option(world, isSelected))
                 continue;
 
             selected = world;
             changed = true;
         }
+
+        if (!hasMatch)
+            combo.Empty("No worlds match.");
 
         return changed;
     }

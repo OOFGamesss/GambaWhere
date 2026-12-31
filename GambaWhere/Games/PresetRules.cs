@@ -5,7 +5,6 @@ using GambaWhere.Config;
 
 namespace GambaWhere.Games;
 
-/// <summary>Builds an API rules payload from a saved preset, so a scheduled session can resolve its rules at the moment it starts rather than carrying a stale copy.</summary>
 internal static class PresetRules
 {
     public static Dictionary<string, object> Build(Configuration config, string gameType, string? presetName)
@@ -37,6 +36,31 @@ internal static class PresetRules
         return result;
     }
 
+    public static IRuleConfig[] CreateRuleConfigs()
+    {
+        var categories = GameCategories.All;
+        var configs = new IRuleConfig[categories.Count];
+
+        for (var i = 0; i < categories.Count; i++)
+        {
+            var category = categories[i];
+            var fields = category.ManualFields ?? Array.Empty<RuleField>();
+            configs[i] = new DataRuleConfig(category.Key, fields, category.EmptyRulesMessage);
+        }
+
+        return configs;
+    }
+
+    public static IRuleConfig? CreateRuleConfig(string gameType)
+    {
+        var index = Array.IndexOf(GameCategories.Keys, gameType);
+        if (index < 0)
+            return null;
+
+        var configs = CreateRuleConfigs();
+        return index < configs.Length ? configs[index] : null;
+    }
+
     private static bool IsSendable(object? value)
     {
         if (value is null)
@@ -59,16 +83,6 @@ internal static class PresetRules
             decimal m => m != 0m,
             _ => true
         };
-    }
-
-    public static IRuleConfig? CreateRuleConfig(string gameType)
-    {
-        var index = Array.IndexOf(GameCategories.Keys, gameType);
-        if (index < 0)
-            return null;
-
-        var configs = GameCatalog.CreateRuleConfigs();
-        return index < configs.Length ? configs[index] : null;
     }
 
     private static GamePreset? FindPreset(Configuration config, string gameType, string? presetName)

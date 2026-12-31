@@ -8,7 +8,6 @@ using GambaWhere.Models;
 
 namespace GambaWhere.API;
 
-/// <summary>GambaWhereClient game types endpoint: list category metadata.</summary>
 public partial class GambaWhereClient
 {
     public async Task<GameTypeDto[]?> GetGameTypesAsync(CancellationToken cancellationToken = default)

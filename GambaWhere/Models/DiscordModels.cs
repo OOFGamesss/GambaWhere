@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace GambaWhere.Models;
 
-/// <summary>Discord webhook models: the session snapshot and the JSON payload DTOs sent to Discord.</summary>
 internal readonly record struct DiscordSessionSnapshot(
     bool IsActive,
     string CharacterName,

@@ -8,11 +8,11 @@ namespace GambaWhere.UI.CardEffects;
 
 public static class ChristmasCardEffect
 {
-    public static readonly Vector4 BaseColour = new(0.04f, 0.08f, 0.13f, 1f);
-
     private const string SceneImage = "Profile Cards/christmascard.png";
     private const float SceneZoom = 0.96f;
     private const float LightSpacing = 9f;
+
+    public static readonly Vector4 BaseColour = new(0.04f, 0.08f, 0.13f, 1f);
 
     private static readonly Vector4 NightTop = new(0.04f, 0.09f, 0.16f, 0.85f);
     private static readonly Vector4 NightBottom = new(0.06f, 0.16f, 0.22f, 0.85f);

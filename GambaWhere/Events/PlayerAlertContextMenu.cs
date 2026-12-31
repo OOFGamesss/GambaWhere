@@ -11,7 +11,6 @@ using GambaWhere.Services;
 
 namespace GambaWhere.Events;
 
-/// <summary>Adds a context menu entry that registers the targeted player as a watched gamba host.</summary>
 public sealed class PlayerAlertContextMenu : IDisposable
 {
     private const string MenuLabel = "Add to Gamba Where Alerts";
