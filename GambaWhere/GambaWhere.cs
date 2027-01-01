@@ -78,6 +78,8 @@ public sealed class GambaWhere : IDalamudPlugin
 
     private readonly PropTableClient _propTableClient;
     private readonly SpinTheBottleClient _bottleClient;
+    private readonly LotteryClient _lotteryClient;
+    private readonly LotteryAccount _lotteryAccount;
     private readonly NearbyGamesService _nearbyGames;
     private readonly PropSounds _propSounds;
     private readonly CustomModels _customModels;
@@ -123,18 +125,22 @@ public sealed class GambaWhere : IDalamudPlugin
 
         _propTableClient = new PropTableClient(Configuration.PropServerAddress, Log);
         _bottleClient = new SpinTheBottleClient(Configuration.SpinTheBottleServerAddress, Log);
+        _lotteryClient = new LotteryClient(Configuration.LotteryServerAddress, Log);
+        _lotteryAccount = new LotteryAccount(_lotteryClient, Configuration);
         var places = new PlaceTracker(ObjectTable, ClientState, Condition);
         _nearbyGames = new NearbyGamesService(_propTableClient, places, _playerInfo, Configuration);
         _propSounds = new PropSounds(ObjectTable, GameGui, GameConfig, Log);
         _customModels = new CustomModels(PluginInterface, Log);
-        _propDisplay = new PropDisplayService(_nearbyGames, places, _propSounds, _customModels, Configuration, DataManager, Log);
-        _joinedGames = new JoinedGamesService(_bottleClient, _playerInfo, new ChatSender(ChatGui, Log), ChatGui);
+        _propDisplay = new PropDisplayService(_nearbyGames, places, _playerInfo, _propSounds, _customModels, Configuration, DataManager, Log);
+        _joinedGames = new JoinedGamesService(
+            _bottleClient, _lotteryClient, _lotteryAccount, _nearbyGames, _propDisplay, _playerInfo, new ChatSender(ChatGui, Log), ChatGui);
         _rosterLineListener = new RosterLineListener(ChatGui, _joinedGames);
 
         var nearbyList = new NearbyGamesList(_nearbyGames, _joinedGames, _playerInfo, Configuration);
         var nearbyTab = new NearbyGamesTab(nearbyList);
         var bottlePanel = new SpinTheBottlePanel(new PlayerTargeter(TargetManager, _playerInfo, ChatGui), _propDisplay, _customModels);
-        _nearbyWindow = new NearbyGamesWindow(_nearbyGames, _joinedGames, nearbyList, bottlePanel, Configuration);
+        var lotteryPanel = new LotteryPanel(_lotteryAccount, _propDisplay, _customModels, Configuration);
+        _nearbyWindow = new NearbyGamesWindow(_nearbyGames, _joinedGames, nearbyList, bottlePanel, lotteryPanel, Configuration);
 
         var hostTab = new HostGambaTab(_sessionService, _playerInfo, _client, _sessions, Configuration, hostFormState, _imageService, _categoryService, _scheduledSessions, _rulesEditor);
         var gameListTab = new GameListTab(_imageService, _gameStoreService);
@@ -226,8 +232,9 @@ public sealed class GambaWhere : IDalamudPlugin
         if (_mainWindow.IsUpcomingTabSelected)
             _upcomingTab.Tick();
         _nearbyGames.Tick();
+        _lotteryAccount.Tick();
         _joinedGames.Tick();
-        _propDisplay.Tick();
+        _propDisplay.Tick((float)framework.UpdateDelta.TotalSeconds);
         _alertFeed.Tick();
         _hostMarkerService.Tick();
         _scheduledSessions.Tick();
@@ -270,6 +277,7 @@ public sealed class GambaWhere : IDalamudPlugin
         _rosterLineListener.Dispose();
         _joinedGames.Dispose();
         _nearbyGames.Dispose();
+        _lotteryClient.Dispose();
         _bottleClient.Dispose();
         _propTableClient.Dispose();
         _mainWindow.Dispose();

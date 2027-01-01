@@ -33,12 +33,13 @@ public sealed class GuideTab
 
     private static readonly string[] NearbySteps =
     [
-        "Go to a place where somebody is hosting a game with props, such as Spin the Bottle. The Nearby Games window opens by itself.",
+        "Go to a place where somebody is hosting a game with props, such as Spin the Bottle or the Eorzea Lottery. The Nearby Games window opens by itself.",
         "Press Join. If the game needs a code, ask the host for it and type it in first.",
+        "For the Eorzea Lottery, press Open the Lottery to watch the balls being drawn. Sign in there with your OOF passcode to buy tickets and see yours.",
         "Play from the game's tab. When it is your turn, its button posts your roll in chat for you.",
         "Go back to the Nearby tab to join another game. You can be in several at once.",
         "Press Leave Game when you are done. If you walk away or close the window, you keep your place.",
-        "Choose whether the window opens by itself, and whether you see and hear the props, under Settings, UI. The OOF Brew bottle needs Penumbra. Without it you see the Elixir instead.",
+        "Choose whether the window opens by itself, and whether you see and hear the props, under Settings, UI. The OOF Brew bottle and the ball machine need Penumbra. Without it you see the Elixir or a table instead.",
     ];
 
     private static readonly string[] MapSteps =

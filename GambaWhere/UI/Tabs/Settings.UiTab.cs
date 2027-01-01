@@ -142,7 +142,7 @@ public partial class SettingsTab
     private void DrawPropsSetting()
     {
         var showsProps = _config.PropsEnabled;
-        const string tooltip = "Shows things like the bottle on the floor. Only you and other players with Gamba Where can see them.";
+        const string tooltip = "Shows things like the bottle on the floor or the ball machine. Only you and other players with Gamba Where can see them.";
         if (!UiCheckbox.Draw("props", "Show the props of nearby games", ref showsProps, tooltip))
             return;
 
@@ -155,7 +155,7 @@ public partial class SettingsTab
         using var hidden = ImRaii.Disabled(!_config.PropsEnabled);
 
         var playsSounds = _config.PropSoundEnabled;
-        const string soundTooltip = "Plays sounds such as the bottle spinning. They come from the prop and fade out as you walk away. Only changes what you hear.";
+        const string soundTooltip = "Plays sounds such as the bottle spinning or the balls tumbling. They come from the prop and fade out as you walk away. Only changes what you hear.";
         if (UiCheckbox.Draw("propSounds", "Play the sounds of props", ref playsSounds, soundTooltip))
         {
             _config.PropSoundEnabled = playsSounds;

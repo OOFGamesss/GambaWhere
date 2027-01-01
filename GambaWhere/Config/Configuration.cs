@@ -56,6 +56,9 @@ public class Configuration : IPluginConfiguration
     public int PropSoundVolume { get; set; } = 100;
     public string PropServerAddress { get; set; } = string.Empty;
     public string SpinTheBottleServerAddress { get; set; } = string.Empty;
+    public string LotteryServerAddress { get; set; } = string.Empty;
+    public string LotterySession { get; set; } = string.Empty;
+    public bool LotteryBestFirst { get; set; } = true;
 
     public List<string> FavouriteVenues { get; set; } = new();
 

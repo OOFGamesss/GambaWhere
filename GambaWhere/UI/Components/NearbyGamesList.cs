@@ -17,6 +17,8 @@ namespace GambaWhere.UI.Components;
 
 public sealed class NearbyGamesList
 {
+    private static readonly PropGameWording UnknownWording = new();
+
     private readonly NearbyGamesService _nearbyGames;
     private readonly JoinedGamesService _joinedGames;
     private readonly PlayerInfoService _playerInfo;
@@ -69,7 +71,7 @@ public sealed class NearbyGamesList
         if (!card.Success)
             return;
 
-        DrawStatus(nearby, joined);
+        DrawStatus(nearby, joined, details?.Wording ?? UnknownWording);
 
         if (nearby.IsOwn)
         {
@@ -84,12 +86,12 @@ public sealed class NearbyGamesList
         }
 
         if (joined != null)
-            DrawJoined(joined);
+            DrawJoined(joined, details.Wording);
         else
             DrawJoining(listing, details);
     }
 
-    private void DrawJoined(IPropGame game)
+    private void DrawJoined(IPropGame game, PropGameWording wording)
     {
         if (game.Stage == PropGameStage.Joining)
         {
@@ -100,7 +102,7 @@ public sealed class NearbyGamesList
             return;
         }
 
-        if (UiButton.Draw("open", FontAwesomeIcon.ArrowRight, "Open the Game", fill: true))
+        if (UiButton.Draw("open", FontAwesomeIcon.ArrowRight, wording.Open, fill: true))
             OpenRequested?.Invoke(game);
     }
 
@@ -108,7 +110,7 @@ public sealed class NearbyGamesList
     {
         if (listing.IsProtected)
             DrawPasswordJoin(listing, details);
-        else if (UiButton.Draw("join", FontAwesomeIcon.UserPlus, "Join", Variant.Success, fill: true))
+        else if (UiButton.Draw("join", details.Wording.JoinIcon, details.Wording.Join, Variant.Success, fill: true))
             _joinedGames.Join(listing, "");
 
         var problem = _joinedGames.ProblemWith(listing);
@@ -116,7 +118,7 @@ public sealed class NearbyGamesList
             UiNotice.Draw(problem, Tone.Warning);
 
         if (!listing.IsJoiningOpen)
-            UiText.Draw("Joining is closed, but you can watch. You are added when the host opens it again.", Tone.Muted, TextSize.Small);
+            UiText.Draw(details.Wording.ClosedNote, Tone.Muted, TextSize.Small);
     }
 
     private void DrawPasswordJoin(NearbyListing listing, PropGame details)
@@ -142,7 +144,7 @@ public sealed class NearbyGamesList
         return $"{distance:F0} yalms away";
     }
 
-    private static void DrawStatus(NearbyGame nearby, IPropGame? joined)
+    private static void DrawStatus(NearbyGame nearby, IPropGame? joined, PropGameWording wording)
     {
         var listing = nearby.Listing;
 
@@ -150,12 +152,18 @@ public sealed class NearbyGamesList
             UiBadge.Status("YOUR GAME", Tone.Accent);
         else if (joined is { IsYourTurn: true })
             UiBadge.Status("YOUR TURN", Tone.Highlight);
-        else if (joined is { Stage: not PropGameStage.Joining })
-            UiBadge.Status("JOINED", Tone.Success);
+        else if (joined is { Stage: not PropGameStage.Joining } && wording.JoinedBadge.Length > 0)
+            UiBadge.Status(wording.JoinedBadge, Tone.Success);
         else if (listing.IsJoiningOpen)
-            UiBadge.Status("JOINING OPEN", Tone.Success);
+            UiBadge.Status(wording.OpenBadge, Tone.Success);
         else
-            UiBadge.Status("JOINING CLOSED", Tone.Muted);
+            UiBadge.Status(wording.ClosedBadge, Tone.Muted);
+
+        if (wording.Summary.Length > 0)
+        {
+            UiText.Draw(wording.Summary);
+            return;
+        }
 
         var access = listing.IsProtected ? "Needs a code" : "Open to everyone";
         UiText.Draw($"{DescribePlayers(listing.PlayerCount)} · {access}");

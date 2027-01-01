@@ -14,6 +14,10 @@ public sealed class JoinedGamesService : IDisposable
     private const string ChatSourceTag = "Gamba Where";
 
     private readonly SpinTheBottleClient _bottleClient;
+    private readonly LotteryClient _lotteryClient;
+    private readonly LotteryAccount _lotteryAccount;
+    private readonly NearbyGamesService _nearbyGames;
+    private readonly PropDisplayService _propDisplay;
     private readonly PlayerInfoService _playerInfo;
     private readonly ChatSender _chat;
     private readonly IChatGui _chatGui;
@@ -25,9 +29,20 @@ public sealed class JoinedGamesService : IDisposable
     public event Action<IPropGame>? Joined;
 
     public JoinedGamesService(
-        SpinTheBottleClient bottleClient, PlayerInfoService playerInfo, ChatSender chat, IChatGui chatGui)
+        SpinTheBottleClient bottleClient,
+        LotteryClient lotteryClient,
+        LotteryAccount lotteryAccount,
+        NearbyGamesService nearbyGames,
+        PropDisplayService propDisplay,
+        PlayerInfoService playerInfo,
+        ChatSender chat,
+        IChatGui chatGui)
     {
         _bottleClient = bottleClient;
+        _lotteryClient = lotteryClient;
+        _lotteryAccount = lotteryAccount;
+        _nearbyGames = nearbyGames;
+        _propDisplay = propDisplay;
         _playerInfo = playerInfo;
         _chat = chat;
         _chatGui = chatGui;
@@ -84,6 +99,8 @@ public sealed class JoinedGamesService : IDisposable
         {
             PropGames.SpinTheBottleKey => new SpinTheBottleGame(
                 listing, details.Title, password, playerName, _bottleClient, _playerInfo, _chat),
+            PropGames.EorzeaLotteryKey => new LotteryGame(
+                listing, details.Title, _lotteryClient, _lotteryAccount, _nearbyGames, _propDisplay),
             _ => null,
         };
     }

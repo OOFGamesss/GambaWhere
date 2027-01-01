@@ -8,7 +8,7 @@
   "InternalName": "GambaWhere",
   "Punchline": "Find the gamba, join the game, or host your own!",
   "Description": "Browse live gambling events across Eorzea, filter by game or data centre, and teleport straight there with Lifestream. Host your own session with game-specific rules, presets, and host profiles with automatic location updates, Discord webhooks, minimap host icons, and Party Finder shortcuts. Join games being played around you, such as Spin the Bottle, from a window that also shows their props in the world. Find or advertise for venues and hosts on the Recruitment board, and set custom alerts to be notified when a new event matches your preferences.",
-  "Changelog": "- Introducing Gamba Where 2.0! Complete design overhaul!\n- You can now edit manual rules while live inside the session pill!\n- Find and join games near you, starting with Spin the Bottle! See the bottle spin on the floor, and play from the new Nearby Games window.\n- See our own OOF Brew bottle when a host uses it, if you have Penumbra. Everyone else sees the Elixir bottle.",
+  "Changelog": "- Eorzea Lottery prop has been added!\n- Players can now see and bet on lottery within gamba where!",
   "Tags": [
     "gambling",
     "events",

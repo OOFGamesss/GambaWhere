@@ -17,6 +17,7 @@ public sealed class NearbyGamesWindow : UiWindow, IDisposable
     private readonly JoinedGamesService _joinedGames;
     private readonly NearbyGamesList _list;
     private readonly SpinTheBottlePanel _bottlePanel;
+    private readonly LotteryPanel _lotteryPanel;
     private readonly Configuration _config;
 
     private string _selectedGame = "";
@@ -26,6 +27,7 @@ public sealed class NearbyGamesWindow : UiWindow, IDisposable
         JoinedGamesService joinedGames,
         NearbyGamesList list,
         SpinTheBottlePanel bottlePanel,
+        LotteryPanel lotteryPanel,
         Configuration config)
         : base("Nearby Games##GambaWhereNearby", scale: WindowScale.Compact)
     {
@@ -41,6 +43,7 @@ public sealed class NearbyGamesWindow : UiWindow, IDisposable
         _joinedGames = joinedGames;
         _list = list;
         _bottlePanel = bottlePanel;
+        _lotteryPanel = lotteryPanel;
         _config = config;
 
         _nearbyGames.GameFound += OnGameFound;
@@ -76,6 +79,8 @@ public sealed class NearbyGamesWindow : UiWindow, IDisposable
         DrawTabs();
         if (game is SpinTheBottleGame bottleGame)
             _bottlePanel.Draw(bottleGame);
+        else if (game is LotteryGame lotteryGame)
+            _lotteryPanel.Draw(lotteryGame);
     }
 
     private void DrawTabs()

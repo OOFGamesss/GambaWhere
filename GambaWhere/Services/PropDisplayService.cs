@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using Dalamud.Plugin.Services;
 using GambaWhere.Config;
 using PropKit.Places;
@@ -10,16 +11,20 @@ namespace GambaWhere.Services;
 
 public sealed class PropDisplayService : IDisposable
 {
-    private const int MostModels = 40;
+    private const int MostModels = 64;
+    private const int MostAnimated = 2;
+    private const float AnimatedReach = 40f;
 
     private readonly NearbyGamesService _nearbyGames;
     private readonly PlaceTracker _places;
+    private readonly PlayerInfoService _playerInfo;
     private readonly PropSounds _sounds;
     private readonly CustomModels _customModels;
     private readonly Configuration _config;
     private readonly IDataManager _dataManager;
     private readonly IPluginLog _log;
     private readonly List<ShownProp> _shown = [];
+    private readonly List<ShownProp> _animated = [];
     private readonly List<HeardProp> _heard = [];
 
     private int _shownRevision = -1;
@@ -27,6 +32,7 @@ public sealed class PropDisplayService : IDisposable
     public PropDisplayService(
         NearbyGamesService nearbyGames,
         PlaceTracker places,
+        PlayerInfoService playerInfo,
         PropSounds sounds,
         CustomModels customModels,
         Configuration config,
@@ -35,6 +41,7 @@ public sealed class PropDisplayService : IDisposable
     {
         _nearbyGames = nearbyGames;
         _places = places;
+        _playerInfo = playerInfo;
         _sounds = sounds;
         _customModels = customModels;
         _config = config;
@@ -42,18 +49,19 @@ public sealed class PropDisplayService : IDisposable
         _log = log;
     }
 
-    public void Tick()
+    public void Tick(float elapsed)
     {
         if (_shownRevision != _nearbyGames.Revision)
             UpdateProps();
 
         var isHidden = !_config.PropsEnabled || _places.IsLeaving;
+        ChooseAnimated();
         foreach (var shown in _shown)
         {
             if (isHidden)
-                shown.Actor.Hide();
+                shown.Hide();
             else
-                shown.Actor.Show(shown.Prop.Position, shown.Prop.CurrentYaw, shown.Prop.Size);
+                shown.Show(elapsed, _animated.Contains(shown));
         }
 
         PlaySounds(isHidden);
@@ -63,11 +71,53 @@ public sealed class PropDisplayService : IDisposable
     {
         foreach (var shown in _shown)
         {
-            if (shown.SessionCheck == sessionCheck && shown.Actor.IsShowingStandIn)
+            if (shown.SessionCheck == sessionCheck && shown.IsShowingStandIn)
                 return true;
         }
 
         return false;
+    }
+
+    public bool HasLanded(string sessionCheck, int ball)
+    {
+        foreach (var shown in _shown)
+        {
+            if (shown.SessionCheck == sessionCheck && !shown.HasLanded(ball))
+                return false;
+        }
+
+        return true;
+    }
+
+    private void ChooseAnimated()
+    {
+        _animated.Clear();
+        if (_playerInfo.GetWorldPosition() is not { } position)
+            return;
+
+        while (_animated.Count < MostAnimated && FindNearestMachine(position) is { } nearest)
+            _animated.Add(nearest);
+    }
+
+    private ShownProp? FindNearestMachine(Vector3 position)
+    {
+        ShownProp? nearest = null;
+        var nearestDistance = AnimatedReach;
+
+        foreach (var shown in _shown)
+        {
+            if (!shown.HasMovingParts || _animated.Contains(shown))
+                continue;
+
+            var distance = Vector3.Distance(position, shown.Prop.Position);
+            if (distance > nearestDistance)
+                continue;
+
+            nearest = shown;
+            nearestDistance = distance;
+        }
+
+        return nearest;
     }
 
     private void PlaySounds(bool isHidden)
@@ -80,7 +130,7 @@ public sealed class PropDisplayService : IDisposable
 
         _heard.Clear();
         foreach (var shown in _shown)
-            _heard.Add(new HeardProp(shown.Key, shown.Prop));
+            _heard.Add(shown.Hear());
 
         var volume = _config.PropSoundEnabled ? _config.PropSoundVolume / 100f : 0f;
         _sounds.Update(_heard, volume);
@@ -102,12 +152,12 @@ public sealed class PropDisplayService : IDisposable
         }
 
         foreach (var unused in before)
-            unused.Actor.Hide();
+            unused.Hide();
     }
 
     private void AddProp(string key, string sessionCheck, PlacedProp prop, List<ShownProp> before)
     {
-        if (_shown.Count >= MostModels || PropKinds.Find(prop.Kind) is not { } kind)
+        if (PropKinds.Find(prop.Kind) is not { } kind || CountModels() + kind.PartCount > MostModels)
             return;
 
         for (var i = 0; i < before.Count; i++)
@@ -116,20 +166,28 @@ public sealed class PropDisplayService : IDisposable
             if (!isSameModel)
                 continue;
 
-            _shown.Add(before[i] with { Prop = prop });
+            before[i].Prop = prop;
+            _shown.Add(before[i]);
             before.RemoveAt(i);
             return;
         }
 
-        _shown.Add(new ShownProp(key, sessionCheck, prop, new PropActor(kind, _customModels, _dataManager, _log)));
+        _shown.Add(new ShownProp(key, sessionCheck, prop, kind, _customModels, _dataManager, _log));
     }
 
-    private sealed record ShownProp(string Key, string SessionCheck, PlacedProp Prop, PropActor Actor);
+    private int CountModels()
+    {
+        var count = 0;
+        foreach (var shown in _shown)
+            count += shown.ModelCount;
+
+        return count;
+    }
 
     public void Dispose()
     {
         foreach (var shown in _shown)
-            shown.Actor.Hide();
+            shown.Hide();
 
         _shown.Clear();
         _sounds.Silence();
